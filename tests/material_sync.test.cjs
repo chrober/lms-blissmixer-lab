@@ -108,7 +108,7 @@ test('browser adapter reads Lab settings and applies a player notification', asy
     const store = { state: { player: { id: 'kitchen' }, library: 'old' }, commit(_name, value) { this.state.library = value; if (events.libraryChanged) events.libraryChanged(); } };
     const context = {
         window: {}, app: { $children: [server] }, store,
-        bus: { $store: store, $on(name, fn) { events[name] = fn; } },
+        bus: { $store: store, $on(name, fn) { events[name] = fn; }, $emit() {} },
         document: { readyState: 'complete', visibilityState: 'visible', addEventListener() {} },
         lmsOptions: { setPlayerLibrary: false }, setInterval() {}, clearInterval() {}, console,
         lmsCommand: async (_id, args) => ({ data: { result: { _p2: args[0] === 'pref' ? { toPlayer: 1, toBrowser: 1 } : 'jazz' } } }),
@@ -117,4 +117,26 @@ test('browser adapter reads Lab settings and applies a player notification', asy
     assert.equal(store.state.library, 'jazz');
     server.handlePlayerPrefs('kitchen', ['prefset', 'server', 'libraryId', 'rock']);
     assert.equal(store.state.library, 'rock');
+});
+
+test('player library synchronization refreshes Material home lists only when the library changes', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '../BlissMixerLab/HTML/EN/plugins/BlissMixerLab/material-library-sync.js'), 'utf8');
+    const events = {}, server = { $options: { _componentTag: 'lms-server' }, $children: [], handlePlayerPrefs() {} };
+    const refreshedLibraries = [];
+    const store = { state: { player: { id: 'kitchen' }, library: 'old' }, commit(_name, value) { this.state.library = value; if (events.libraryChanged) events.libraryChanged(); } };
+    const context = {
+        window: {}, app: { $children: [server] }, store,
+        bus: { $store: store, $on(name, fn) { events[name] = fn; }, $emit(name) { if (name === 'refresh-home') refreshedLibraries.push(store.state.library); } },
+        document: { readyState: 'complete', visibilityState: 'visible', addEventListener() {} },
+        lmsOptions: { setPlayerLibrary: false }, setInterval() {}, clearInterval() {}, console,
+        lmsCommand: async (id, args) => ({ data: { result: { _p2: args[0] === 'pref' ? { toPlayer: 1, toBrowser: 1 } : (id === 'living' ? 'classical' : 'jazz') } } }),
+    };
+    vm.runInNewContext(source, context); await tick(); await tick();
+    assert.deepEqual(refreshedLibraries, ['jazz']);
+    store.state.player = { id: 'living' };
+    await events.playerChanged();
+    assert.deepEqual(refreshedLibraries, ['jazz', 'classical']);
+    server.handlePlayerPrefs('living', ['prefset', 'server', 'libraryId', 'rock']);
+    server.handlePlayerPrefs('living', ['prefset', 'server', 'libraryId', 'rock']);
+    assert.deepEqual(refreshedLibraries, ['jazz', 'classical', 'rock']);
 });

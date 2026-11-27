@@ -209,7 +209,11 @@
                 isCompatible: () => !lmsOptions.setPlayerLibrary,
                 readPlayerLibrary: id => resolvePlayerLibrary(command, id),
                 writePlayerLibrary: (id, value) => command(id, ['material-skin-client', 'set-lib', 'id:' + value]),
-                applyBrowsingLibrary: value => store.commit('setLibrary', value),
+                applyBrowsingLibrary: value => {
+                    const previous = store.state.library;
+                    store.commit('setLibrary', value);
+                    if (store.state.library !== previous) bus.$emit('refresh-home');
+                },
                 on: (name, fn) => {
                     if (name === 'playerLibraryChanged') listeners[name] = fn;
                     else if (name === 'reconnect') {
