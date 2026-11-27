@@ -418,5 +418,11 @@ ok(-e File::Spec->catfile($temp_prefs, 'material-skin', 'custom.js'), 'save inst
 my %disable_sync = (saveSettings => 1, material_sync_present => 1);
 Plugins::BlissMixerLab::Settings->handler(undef, \%disable_sync);
 is_deeply($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_sync_config}, {toPlayer => 0, toBrowser => 0}, 'disabling is saved');
+my %save_transfer = (saveSettings => 1, material_sync_present => 1, material_transfer_libraries => 1);
+Plugins::BlissMixerLab::Settings->handler(undef, \%save_transfer);
+is($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_transfer_libraries}, 1, 'queue library transfer is saved independently of synchronization');
+my %disable_transfer = (saveSettings => 1, material_sync_present => 1);
+Plugins::BlissMixerLab::Settings->handler(undef, \%disable_transfer);
+is($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_transfer_libraries}, 0, 'queue library transfer can be disabled');
 
 done_testing();

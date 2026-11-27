@@ -69,6 +69,7 @@ sub beforeRender {
     $material_sync = {} unless ref $material_sync eq 'HASH';
     $paramRef->{material_sync_to_player} = $material_sync->{toPlayer} ? 1 : 0;
     $paramRef->{material_sync_to_browser} = $material_sync->{toBrowser} ? 1 : 0;
+    $paramRef->{material_transfer_libraries} = $prefs->get('material_transfer_libraries') ? 1 : 0;
     my $exceptions = $prefs->get('christmas_exception_libraries');
     $exceptions = [] unless ref $exceptions eq 'ARRAY';
     my %selected = map { $_ => 1 } grep { defined $_ && !ref $_ } @$exceptions;
@@ -109,8 +110,9 @@ sub handler {
             toPlayer => $paramRef->{material_sync_to_player} ? 1 : 0,
             toBrowser => $paramRef->{material_sync_to_browser} ? 1 : 0,
         };
+        my $transfer_libraries = $paramRef->{material_transfer_libraries} ? 1 : 0;
         my $ok = 1;
-        if ($new_config->{toPlayer} || $new_config->{toBrowser}) {
+        if ($new_config->{toPlayer} || $new_config->{toBrowser} || $transfer_libraries) {
             my $dir = Slim::Utils::Prefs::dir() || Slim::Utils::OSDetect::dirsFor('prefs');
             $ok = eval { Plugins::BlissMixerLab::MaterialLoader::install(
                 File::Spec->catfile($dir, 'material-skin', 'custom.js')
@@ -118,6 +120,7 @@ sub handler {
         }
         if ($ok) {
             $prefs->set('material_sync_config', $new_config);
+            $prefs->set('material_transfer_libraries', $transfer_libraries);
         } else {
             $paramRef->{warning} = string('BLISSMIXERLAB_MATERIAL_SYNC_INSTALL_FAILED');
         }

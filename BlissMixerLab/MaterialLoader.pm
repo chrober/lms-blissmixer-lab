@@ -9,9 +9,14 @@ use Digest::SHA qw(sha256_hex);
 
 my $begin = '// BLISSMIXERLAB MATERIAL LOADER BEGIN';
 my $end = '// BLISSMIXERLAB MATERIAL LOADER END';
-my $loader = <<'LOADER';
+my $legacy_loader = <<'LOADER';
 // BLISSMIXERLAB MATERIAL LOADER BEGIN
 (function(){var s=document.createElement('script');s.src='/plugins/BlissMixerLab/material-library-sync.js';document.head.appendChild(s)}());
+// BLISSMIXERLAB MATERIAL LOADER END
+LOADER
+my $loader = <<'LOADER';
+// BLISSMIXERLAB MATERIAL LOADER BEGIN
+(function(){var s=document.createElement('script');s.src='/plugins/BlissMixerLab/material-library-sync.js?v='+Date.now();document.head.appendChild(s)}());
 // BLISSMIXERLAB MATERIAL LOADER END
 LOADER
 
@@ -34,12 +39,15 @@ sub install {
     my $has_begin = index($existing, $begin) >= 0;
     my $has_end = index($existing, $end) >= 0;
     die "Malformed Material loader marker" if $has_begin != $has_end;
+    my $replacing = 0;
     if ($has_begin && $has_end) {
         die "Duplicate Material loader marker"
             if index($existing, $begin, index($existing, $begin) + length($begin)) >= 0
                 || index($existing, $end, index($existing, $end) + length($end)) >= 0;
-        die "Modified Material loader marker" unless index($existing, $loader) >= 0;
-        return 1;
+        return 1 if index($existing, $loader) >= 0;
+        die "Modified Material loader marker" unless index($existing, $legacy_loader) >= 0;
+        $existing =~ s/\Q$legacy_loader\E/$loader/;
+        $replacing = 1;
     }
     my $dir = dirname($path);
     make_path($dir) unless -d $dir;
@@ -58,9 +66,11 @@ sub install {
             die "Material customization changed while installing loader" if $current ne $original;
         }
         print {$out} $existing or die "Cannot preserve Material customization: $!";
-        print {$out} "\n" if length($existing) && $existing !~ /\n\z/;
-        print {$out} ";\n" if length $existing;
-        print {$out} $loader or die "Cannot write Material loader: $!";
+        unless ($replacing) {
+            print {$out} "\n" if length($existing) && $existing !~ /\n\z/;
+            print {$out} ";\n" if length $existing;
+            print {$out} $loader or die "Cannot write Material loader: $!";
+        }
         close $out or die "Cannot close Material loader: $!";
         chmod $mode, $temp if defined $mode;
         rename $temp, $path or die "Cannot install Material loader: $!";

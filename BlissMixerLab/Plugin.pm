@@ -38,6 +38,8 @@ use Plugins::BlissMixerLab::GuidanceProviderAdapter;
 use Plugins::BlissMixerLab::RepeatIdentitySnapshot;
 use Plugins::BlissMixerLab::CandidateLibrarySnapshot;
 use Plugins::BlissMixerLab::LibraryPolicy;
+use Plugins::BlissMixerLab::QueueTransferGuard;
+use Plugins::BlissMixerLab::MaterialLoader;
 
 use lib dirname(__FILE__);
 use Plugins::BlissGuidance::Discovery;
@@ -75,6 +77,8 @@ my $initialized = 0;
 my $dstm_generation = 0;
 my $dstm_request_sequence = 0;
 my %dstm_active_requests;
+my $queue_transfer_guard = Plugins::BlissMixerLab::QueueTransferGuard->new;
+my %queue_transfer_waiting;
 # Current bliss-mixer process
 my $mixer;
 # Port number mixer is running on
@@ -101,6 +105,8 @@ sub _upstreamCompatible {
 
 sub shutdownPlugin {
     $dstm_generation++;
+    $queue_transfer_guard = Plugins::BlissMixerLab::QueueTransferGuard->new;
+    %queue_transfer_waiting = ();
     eval { Plugins::BlissMixerLab::CandidateLibrarySnapshot::shutdown_shared_refresh() };
     _stopMixer();
     Plugins::BlissMixerLab::Survey::shutdown();
@@ -127,6 +133,62 @@ sub _sameDstmQueue {
     return 1;
 }
 
+sub _queueTransferHeld {
+    my ($client) = @_;
+    my @players = ($client);
+    push @players, eval { $client->syncedWith() } if $client->can('syncedWith');
+    for my $player (@players) {
+        next unless $player && $player->can('id');
+        return 1 if $queue_transfer_guard->active($player->id, Time::HiRes::time());
+    }
+    return 0;
+}
+
+sub _queueTransferLogLine {
+    my ($phase, $mode, $from_id, $from_library, $to_id, $to_library) = @_;
+    return sprintf('Queue library transfer: phase=%s mode=%s from=%s library=%s to=%s library=%s',
+        $phase, $mode, $from_id, length($from_library) ? $from_library : 'all',
+        $to_id, length($to_library) ? $to_library : 'all');
+}
+
+sub _retryAfterQueueTransfer {
+    my ($client, $generation) = @_;
+    return if $generation != $dstm_generation;
+    return if _queueTransferHeld($client);
+    my $master = $client->can('master') ? (eval { $client->master } || $client) : $client;
+    my $expected_handler = delete $queue_transfer_waiting{$master->id} || return;
+    my $current_handler = Slim::Plugin::DontStopTheMusic::Plugin->getHandler($client);
+    return unless $current_handler && $current_handler == $expected_handler;
+    Slim::Plugin::DontStopTheMusic::Plugin::dontStopTheMusic($client);
+}
+
+sub _holdQueueTransfer {
+    my ($client, $token) = @_;
+    my $now = Time::HiRes::time();
+    $queue_transfer_guard->hold($client->id, $token, $now, 120);
+    my $generation = $dstm_generation;
+    Slim::Utils::Timers::setTimer($client, $now + 120, sub {
+        my ($held_client) = @_;
+        return if $generation != $dstm_generation;
+        return unless $queue_transfer_guard->release($held_client->id, $token);
+        _retryAfterQueueTransfer($held_client, $generation);
+    });
+}
+
+sub _releaseQueueTransfer {
+    my ($client, $token) = @_;
+    return unless $queue_transfer_guard->release($client->id, $token);
+    Slim::Utils::Timers::setTimer($client, Time::HiRes::time() + 0.1, \&_retryAfterQueueTransfer, $dstm_generation);
+}
+
+sub _ensureMaterialLoader {
+    my $sync = $labprefs->get('material_sync_config');
+    $sync = {} unless ref($sync) eq 'HASH';
+    return 1 unless $sync->{toPlayer} || $sync->{toBrowser} || $labprefs->get('material_transfer_libraries');
+    my $dir = Slim::Utils::Prefs::dir() || Slim::Utils::OSDetect::dirsFor('prefs');
+    return Plugins::BlissMixerLab::MaterialLoader::install(catfile($dir, 'material-skin', 'custom.js'));
+}
+
 sub initPlugin {
     my $class = shift;
 
@@ -137,6 +199,7 @@ sub initPlugin {
         artist_repeat_mode => 'shared_artist',
         christmas_exception_libraries => [],
         material_sync_config => { toPlayer => 0, toBrowser => 0 },
+        material_transfer_libraries => 0,
         last_played_influence => 0,
         last_played_horizon_days => 180,
         library_age_influence => 0,
@@ -144,6 +207,9 @@ sub initPlugin {
         guidance_provider_state => { schema_version => 1, providers => {} },
         triplets_backup_path => ''
     });
+
+    eval { _ensureMaterialLoader() };
+    $log->warn("Could not update Material synchronization loader: $@") if $@;
 
     if ( main::WEBUI ) {
         Plugins::BlissMixerLab::Settings->new;
@@ -207,25 +273,39 @@ sub postinitPlugin {
         my $handler;
         $handler = sub {
             my ($client, $cb) = @_;
+            if (_queueTransferHeld($client)) {
+                $queue_transfer_waiting{$client->id} = $handler;
+                my $dstm_data = $client->_pluginData->{DontStopTheMusic};
+                $dstm_data->{playlist} = 0;
+                $dstm_data->{active} = 0;
+                return;
+            }
             my $key = refaddr($client);
             my $token = ++$dstm_request_sequence;
             $dstm_active_requests{$key} = $token;
             my $generation = $dstm_generation;
             my $queue = eval { _dstmQueueSnapshot($client) };
+            my $library = eval { Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id($client) };
             my $safe_callback = sub {
                 my ($callback_client, $tracks) = @_;
                 return unless ($dstm_active_requests{$key} || 0) == $token;
                 delete $dstm_active_requests{$key};
                 my $current_queue = eval { _dstmQueueSnapshot($callback_client) };
+                my $current_library = eval { Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id($callback_client) };
                 my $current_handler = Slim::Plugin::DontStopTheMusic::Plugin->getHandler($callback_client);
+                my $transfer_held = _queueTransferHeld($callback_client);
+                $queue_transfer_waiting{$callback_client->id} = $handler
+                    if $transfer_held && $generation == $dstm_generation && $current_handler && $current_handler == $handler;
                 if ($generation != $dstm_generation || !$current_handler || $current_handler != $handler
+                    || $transfer_held
+                    || (defined $library && (!defined $current_library || $current_library ne $library))
                     || !_sameDstmQueue($queue, $current_queue)) {
                     $log->warn('DSTM request became stale; leaving the player queue unchanged');
                     # pluginData() uses the caller's namespace; this guard belongs to DSTM.
                     my $dstm_data = $callback_client->_pluginData->{DontStopTheMusic};
                     $dstm_data->{playlist} = 0;
                     $dstm_data->{active} = 0;
-                    if ($generation == $dstm_generation && $current_handler && $current_handler == $handler) {
+                    if (!$transfer_held && $generation == $dstm_generation && $current_handler && $current_handler == $handler) {
                         Slim::Utils::Timers::setTimer($callback_client, Time::HiRes::time() + 1,
                             \&Slim::Plugin::DontStopTheMusic::Plugin::dontStopTheMusic);
                     }
@@ -553,8 +633,39 @@ sub _cliCommand {
     }
 
     my $cmd = $request->getParam('_cmd');
-    if ($request->paramUndefinedOrNotOneOf($cmd, ['port', 'stop', 'survey', 'mix', 'list'])) {
+    if ($request->paramUndefinedOrNotOneOf($cmd, ['port', 'stop', 'survey', 'mix', 'list', 'transfer-hold', 'transfer-release'])) {
         $request->setStatusBadParams();
+        return;
+    }
+
+    if ($cmd eq 'transfer-hold' || $cmd eq 'transfer-release') {
+        my ($from_id, $to_id, $token) = map { $request->getParam($_) } qw(from to token);
+        if (($cmd eq 'transfer-hold' && !$labprefs->get('material_transfer_libraries'))
+            || !defined($from_id) || !defined($to_id) || $from_id eq $to_id
+            || !defined($token) || $token !~ /\A[a-zA-Z0-9_-]{8,80}\z/) {
+            $request->setStatusBadParams();
+            return;
+        }
+        my $from = Slim::Player::Client::getClient($from_id);
+        my $to = Slim::Player::Client::getClient($to_id);
+        if (!$from || !$to) {
+            $request->setStatusBadParams();
+            return;
+        }
+        if (main::DEBUGLOG && $log->is_debug) {
+            my $mode = $request->getParam('mode') || 'unknown';
+            $mode = 'unknown' unless $mode =~ /\A(?:copy|move|swap)\z/;
+            my $from_library = eval { Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id($from) };
+            my $to_library = eval { Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id($to) };
+            $log->debug(_queueTransferLogLine($cmd eq 'transfer-hold' ? 'hold' : 'release', $mode,
+                $from_id, defined($from_library) ? $from_library : '?', $to_id, defined($to_library) ? $to_library : '?'));
+        }
+        if ($cmd eq 'transfer-hold') {
+            _holdQueueTransfer($_, $token) for ($from, $to);
+        } else {
+            _releaseQueueTransfer($_, $token) for ($from, $to);
+        }
+        $request->setStatusDone();
         return;
     }
 

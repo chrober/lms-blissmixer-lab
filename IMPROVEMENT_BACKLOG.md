@@ -8,7 +8,7 @@ priority; sizes are rough engineering estimates, not time commitments.
 | Keep DSTM working during library scans | Continue adding eligible tracks while Lyrion scans, without blocking playback or violating the selected library. | L | Critical requirement; not yet verified | [DSTM during library scans](#dstm-during-library-scans) |
 | Continue DSTM after switching player libraries | Investigate and reliably continue an existing queue using candidates from the newly selected player library, including recovery after inventory failures. | L | Investigation needed | [Switching libraries during playback](#switching-libraries-during-playback) |
 | Continue DSTM from non-library tracks | Let Bliss (Lab) continue from eligible Bandcamp, YouTube, or other remote tracks when a reliable seed can be established. | XL | Research and design needed | [Remote and streaming seeds](#remote-and-streaming-seeds) |
-| Carry player libraries with transferred queues | Explore an optional policy for player virtual libraries when Material moves, copies, or swaps queues. | L | Proposed; feasibility and policy undecided | [Queue transfers and player libraries](#queue-transfers-and-player-libraries) |
+| Carry player libraries with transferred queues | Optionally make virtual libraries follow queues when Material moves, copies, or swaps them between players. | L | Local implementation; live verification outstanding | [Queue transfers and player libraries](#queue-transfers-and-player-libraries) |
 
 ## DSTM during library scans
 
@@ -165,26 +165,39 @@ recovery with real examples before claiming support.
 
 Material offers move, copy and swap actions for player queues, including from
 the long-press menu on the queue count and duration. The players can have
-different assigned virtual libraries. Explore an opt-in Lab setting that can
-also account for those player-library assignments during the transfer.
+different assigned virtual libraries. Add an opt-in Lab setting that makes the
+virtual library stick with its queue:
 
-Questions to resolve:
+- **Copy:** the destination adopts the source queue's library; the source keeps
+  its queue and library.
+- **Move:** the destination adopts the source queue's library. Decide what
+  happens to the source player's library after its queue is cleared.
+- **Swap:** both players adopt the library associated with their incoming queue.
 
-- For **copy** or **move**, should the destination retain its own library or
-  adopt the source player's library? If moving clears the source queue, should
-  the source library remain unchanged, be restored, or follow another policy?
-- For **swap**, should the two libraries follow their original queues in both
-  directions, or stay with their players? What happens for an unset or inherited
-  library, or a library that is no longer available?
-- Can Lab reliably detect a successful transfer and its source, destination and
-  operation through Lyrion events without modifying Material? Avoid inferring a
-  transfer from unrelated queue changes; partial failures and concurrent actions
-  must not silently change the wrong player's library.
+The local implementation hooks Material's transfer command, captures both
+effective libraries before the transfer, and updates them after a successful
+response. It warns if a lookup or update fails, or a concurrent change is
+observed. Material's own **Adjust player library** option must be disabled.
+The source player's library is left unchanged after a move. JavaScript and
+settings tests cover the local behavior. Copy, move and swap were verified
+against real Pi players through the JavaScript served by Lyrion; the actual
+Material UI and synchronized-player cases still need verification.
+Lab holds DSTM for the participating players before starting a transfer and
+rechecks it after releasing the hold. In-flight results are discarded while
+held or if the player's library changes. Holds expire after 120 seconds if a
+client disappears; test real synchronized players and unusually slow transfers
+before considering this behavior verified.
+Material's native swap can discard tracks when player libraries differ, so
+the local implementation temporarily removes both restrictions while swapping
+and restores the libraries associated with the incoming queues afterward.
+
+Remaining questions and validation:
+
+- Verify inherited and removed libraries, partial failures, concurrent actions,
+  and the brief non-atomic interval between queue and library updates.
 - How should this interact with Material's player-library options, Lab's
   browser/player synchronization, multiple clients, synchronized players and
   DSTM requests already in progress? Define precedence and rollback/error
   handling, and make the scope of any preference clear to users.
 
-This is an idea to investigate, not a claim that Material exposes the necessary
-events or that the behavior can be implemented without changing it. Preserve
-existing queue actions and playback when the option is disabled.
+Preserve existing queue actions and playback when the option is disabled.

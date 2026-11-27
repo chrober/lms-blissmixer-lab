@@ -1,0 +1,20 @@
+use strict;
+use warnings;
+use FindBin;
+use Test::More;
+use lib "$FindBin::Bin/..";
+
+require Plugins::BlissMixerLab::QueueTransferGuard;
+my $guard = Plugins::BlissMixerLab::QueueTransferGuard->new;
+$guard->hold('kitchen', 'one', 100, 30);
+ok($guard->active('kitchen', 101), 'an active transfer blocks its player');
+ok(!$guard->active('living', 101), 'another player is unaffected');
+$guard->hold('kitchen', 'two', 102, 30);
+$guard->release('kitchen', 'one');
+ok($guard->active('kitchen', 103), 'releasing one transfer does not release another');
+$guard->release('kitchen', 'two');
+ok(!$guard->active('kitchen', 104), 'the player is unblocked after all transfers finish');
+ok(!$guard->release('kitchen', 'two'), 'releasing the same hold twice has no effect');
+$guard->hold('kitchen', 'abandoned', 200, 30);
+ok(!$guard->active('kitchen', 230), 'abandoned transfers expire');
+done_testing();

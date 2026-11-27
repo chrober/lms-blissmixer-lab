@@ -75,20 +75,40 @@ BLISSMIXERLAB_MATERIAL_SYNC
 	DE	Material- und Player-Bibliothek synchronisieren
 
 BLISSMIXERLAB_MATERIAL_SYNC_DESC
-	EN	Optional synchronization affects the selected player's library for all clients and player-library-aware features. Disable Material's Adjust player library option to avoid conflicts. Reload each Material client after changing these settings. Existing Material customizations are preserved.
-	DE	Die optionale Synchronisierung ändert die Bibliothek des ausgewählten Players für alle Clients und Funktionen, die dessen Bibliothek verwenden. Deaktivieren Sie in Material „Bibliothek des Players anpassen“, um Konflikte zu vermeiden. Nach Änderungen jeden Material-Client neu laden. Vorhandene Material-Anpassungen bleiben erhalten.
+	EN	The first option immediately applies a library selected in Material to the selected player. The second makes Material follow the player's library, including when switching players. With both enabled, participating Material clients follow the library of their selected player. Disable Material's “Adjust player library” option for Lab synchronization to work. Reload each Material client after changing these settings.
+	DE	Die erste Option überträgt eine Bibliotheksauswahl in Material sofort auf den ausgewählten Player. Die zweite übernimmt umgekehrt dessen Bibliothek in Material – auch beim Wechsel zu einem anderen Player. Sind beide Optionen aktiv, folgen teilnehmende Material-Clients der Bibliothek des jeweils ausgewählten Players. Deaktivieren Sie in Material „Bibliothek des Players anpassen“, damit die Lab-Synchronisierung funktioniert. Laden Sie nach Änderungen jeden Material-Client neu.
 
 BLISSMIXERLAB_MATERIAL_SYNC_TO_PLAYER
-	EN	Use Material's library selection as the selected player's library
-	DE	Material-Bibliotheksauswahl als Bibliothek des ausgewählten Players verwenden
+	EN	Change the player's library when selecting a library in Material
+	DE	Bei Auswahl einer Bibliothek in Material die Player-Bibliothek ändern
 
 BLISSMIXERLAB_MATERIAL_SYNC_TO_BROWSER
-	EN	Show the selected player's library in Material
-	DE	Bibliothek des ausgewählten Players in Material anzeigen
+	EN	Make Material follow the selected player's library
+	DE	Material-Bibliothek an die Bibliothek des ausgewählten Players anpassen
 
 BLISSMIXERLAB_MATERIAL_SYNC_INSTALL_FAILED
 	EN	Could not install the Material synchronization loader. Check permissions and existing Material customizations, including any standalone synchronization prototype. The synchronization settings were not changed.
 	DE	Der Material-Synchronisierungs-Loader konnte nicht installiert werden. Bitte Berechtigungen und vorhandene Material-Anpassungen einschließlich eines eigenständigen Synchronisierungs-Prototyps prüfen. Die Synchronisierungseinstellungen wurden nicht geändert.
+
+BLISSMIXERLAB_MATERIAL_TRANSFER_LIBRARIES
+	EN	Carry player libraries with queues copied, moved or swapped in Material
+	DE	Player-Bibliotheken beim Kopieren, Verschieben oder Tauschen von Warteschlangen in Material übernehmen
+
+BLISSMIXERLAB_MATERIAL_TRANSFER_LIBRARIES_DESC
+	EN	The destination player adopts the source queue's library; when swapping, both libraries follow their queues. During a swap, the player libraries briefly include all tracks so Material can transfer the complete queues. Disable Material's “Adjust player library” option and reload each Material client before using this setting.
+	DE	Der Zielplayer übernimmt die Bibliothek der Quell-Warteschlange; beim Tauschen folgen beide Bibliotheken ihren Warteschlangen. Während des Tauschs umfassen die Player-Bibliotheken kurzzeitig alle Titel, damit Material die vollständigen Warteschlangen übertragen kann. Deaktivieren Sie in Material „Bibliothek des Players anpassen“ und laden Sie jeden Material-Client neu, bevor Sie diese Option verwenden.
+
+BLISSMIXERLAB_MATERIAL_TRANSFER_FAILED
+	EN	The queue was transferred, but its player library could not be updated. Check the player libraries.
+	DE	Die Warteschlange wurde übertragen, aber die Player-Bibliothek konnte nicht aktualisiert werden. Bitte überprüfen Sie die Player-Bibliotheken.
+
+BLISSMIXERLAB_MATERIAL_TRANSFER_HOLD_FAILED
+	EN	The queue transfer could not be safely prepared and was not started. Please try again.
+	DE	Die Übertragung der Warteschlange konnte nicht sicher vorbereitet werden und wurde nicht gestartet. Bitte versuchen Sie es erneut.
+
+BLISSMIXERLAB_MATERIAL_TRANSFER_RESTORE_FAILED
+	EN	The transfer did not complete normally and a player library could not be restored. Check the queues and player libraries.
+	DE	Die Übertragung wurde nicht regulär abgeschlossen und eine Player-Bibliothek konnte nicht wiederhergestellt werden. Bitte prüfen Sie die Warteschlangen und Player-Bibliotheken.
 
 BLISSMIXERLAB_MIX_GROUP_LOCAL
 	EN	Local library signals

@@ -378,6 +378,7 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
 {
     package TestDstmClient;
     sub new { bless {data => {DontStopTheMusic => {active => 1, playlist => {}}, BlissMixerLab => {active => 7}}}, shift }
+    sub id { return $_[0]->{id} || 'test-player' }
     sub _pluginData { $_[0]->{data} }
     sub pluginData {
         my ($self, $key, @value) = @_;
@@ -413,6 +414,141 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
     $result = ['new-track'];
     $handler->($client, $lms_callback);
     is_deeply($delivered[0], ['new-track'], 'valid new tracks reach the LMS callback');
+}
+
+{
+    no warnings 'redefine';
+    my $handler = $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1];
+    my ($pending, $starts, @delivered);
+    local *Plugins::BlissMixerLab::Plugin::_dstmMix = sub { $starts++; $pending = $_[1] };
+    local *Slim::Plugin::DontStopTheMusic::Plugin::deDupePlaylist = sub { $_[2] };
+    local *Slim::Utils::Timers::setTimer = sub {};
+    my $client = TestDstmClient->new;
+    @Slim::Player::Playlist::tracks = ('original');
+    $handler->($client, sub { push @delivered, $_[1] });
+    Plugins::BlissMixerLab::Plugin::_holdQueueTransfer($client, 'transfer-one');
+    $pending->($client, ['during-transfer']);
+    is(scalar @delivered, 0, 'an in-flight DSTM result is discarded while a transfer is held');
+    $client->_pluginData->{DontStopTheMusic}{active} = 1;
+    $handler->($client, sub { push @delivered, $_[1] });
+    is($starts, 1, 'a transfer hold prevents a new DSTM calculation');
+    is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'held DSTM releases its active guard');
+    Plugins::BlissMixerLab::Plugin::_releaseQueueTransfer($client, 'transfer-one');
+    $handler->($client, sub { push @delivered, $_[1] });
+    is($starts, 2, 'DSTM can start again after the transfer is released');
+}
+
+{
+    no warnings 'redefine';
+    my ($rechecks, @timers) = (0);
+    local *Slim::Utils::Timers::setTimer = sub { push @timers, [@_] };
+    local *Slim::Plugin::DontStopTheMusic::Plugin::dontStopTheMusic = sub { $rechecks++ };
+    my $client = TestDstmClient->new;
+    Plugins::BlissMixerLab::Plugin::_holdQueueTransfer($client, 'transfer-retry');
+    my $handler = $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1];
+    $handler->($client, sub {});
+    Plugins::BlissMixerLab::Plugin::_releaseQueueTransfer($client, 'transfer-retry');
+    my $release_timer = $timers[-1];
+    $release_timer->[2]->($release_timer->[0], @{$release_timer}[3 .. $#$release_timer]);
+    is($rechecks, 1, 'releasing the final hold schedules a DSTM recheck');
+}
+
+{
+    no warnings 'redefine';
+    my ($rechecks, @timers) = (0);
+    local *Slim::Utils::Timers::setTimer = sub { push @timers, [@_] };
+    local *Slim::Plugin::DontStopTheMusic::Plugin::dontStopTheMusic = sub { $rechecks++ };
+    my $client = TestDstmClient->new;
+    Plugins::BlissMixerLab::Plugin::_holdQueueTransfer($client, 'transfer-unused');
+    Plugins::BlissMixerLab::Plugin::_releaseQueueTransfer($client, 'transfer-unused');
+    my $release_timer = $timers[-1];
+    $release_timer->[2]->($release_timer->[0], @{$release_timer}[3 .. $#$release_timer]);
+    is($rechecks, 0, 'a transfer without deferred DSTM does not initiate an unrelated mix');
+}
+
+{
+    no warnings 'redefine';
+    my ($rechecks, @timers) = (0);
+    local *Slim::Utils::Timers::setTimer = sub { push @timers, [@_] };
+    local *Slim::Plugin::DontStopTheMusic::Plugin::dontStopTheMusic = sub { $rechecks++ };
+    my $client = TestDstmClient->new;
+    my $handler = $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1];
+    Plugins::BlissMixerLab::Plugin::_holdQueueTransfer($client, 'transfer-switch');
+    $handler->($client, sub {});
+    Plugins::BlissMixerLab::Plugin::_releaseQueueTransfer($client, 'transfer-switch');
+    my $release_timer = $timers[-1];
+    local *Slim::Plugin::DontStopTheMusic::Plugin::getHandler = sub { sub {} };
+    $release_timer->[2]->($release_timer->[0], @{$release_timer}[3 .. $#$release_timer]);
+    is($rechecks, 0, 'releasing a hold does not start a different DSTM provider');
+}
+
+{
+    no warnings 'redefine';
+    my ($now, $rechecks, @timers) = (1000, 0);
+    local *Time::HiRes::time = sub { $now };
+    local *Slim::Utils::Timers::setTimer = sub { push @timers, [@_] };
+    local *Slim::Plugin::DontStopTheMusic::Plugin::dontStopTheMusic = sub { $rechecks++ };
+    my $client = TestDstmClient->new;
+    my $handler = $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1];
+    Plugins::BlissMixerLab::Plugin::_holdQueueTransfer($client, 'transfer-expiry');
+    $handler->($client, sub {});
+    $now = 1120;
+    my $expiry_timer = $timers[0];
+    $expiry_timer->[2]->($expiry_timer->[0]);
+    is($rechecks, 1, 'an abandoned transfer expires and retries deferred DSTM');
+}
+
+{
+    no warnings 'redefine';
+    my $handler = $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1];
+    my $member = TestDstmClient->new;
+    my $master = TestDstmClient->new; $master->{id} = 'group-master'; $master->{buddies} = [$member];
+    my $starts = 0;
+    local *TestDstmClient::syncedWith = sub { @{$_[0]->{buddies} || []} };
+    local *Plugins::BlissMixerLab::Plugin::_dstmMix = sub { $starts++ };
+    local *Slim::Utils::Timers::setTimer = sub {};
+    Plugins::BlissMixerLab::Plugin::_holdQueueTransfer($member, 'group-transfer');
+    $handler->($master, sub {});
+    is($starts, 0, 'a held synchronized member also guards its group master');
+    Plugins::BlissMixerLab::Plugin::_releaseQueueTransfer($member, 'group-transfer');
+}
+
+{
+    no warnings qw(redefine once);
+    my $client = TestDstmClient->new;
+    my $other = TestDstmClient->new; $other->{id} = 'other-player';
+    local $TestPrefs::values{'plugin.blissmixerlab'}{material_transfer_libraries} = 1;
+    local *Slim::Player::Client::getClient = sub { $_[0] eq 'test-player' ? $client : $_[0] eq 'other-player' ? $other : undef };
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *TestRequest::isNotCommand = sub { 0 };
+    local *TestRequest::paramUndefinedOrNotOneOf = sub { my ($self, $value, $choices) = @_; return !defined($value) || !grep { $_ eq $value } @$choices };
+    local *TestRequest::setStatusDone = sub { $_[0]->{status} = 'done' };
+    local *TestRequest::setStatusBadParams = sub { $_[0]->{status} = 'bad' };
+    my $request = TestRequest->new({ _cmd => 'transfer-hold', from => 'test-player', to => 'other-player', token => 'transfer-123' });
+    is(Plugins::BlissMixerLab::Plugin::_queueTransferLogLine('hold', 'copy', 'test-player', 'christmas', 'other-player', 'jazz'),
+        'Queue library transfer: phase=hold mode=copy from=test-player library=christmas to=other-player library=jazz',
+        'transfer debug message identifies both players and their libraries');
+    Plugins::BlissMixerLab::Plugin::_cliCommand($request);
+    is($request->{status}, 'done', 'a valid enabled transfer acquires player holds');
+    my $handler = $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1];
+    my $started = 0;
+    local *Plugins::BlissMixerLab::Plugin::_dstmMix = sub { $started++ };
+    $handler->($client, sub {}); $handler->($other, sub {});
+    is($started, 0, 'both transfer players are guarded');
+    $request = TestRequest->new({ _cmd => 'transfer-release', from => 'test-player', to => 'other-player', token => 'transfer-123' });
+    Plugins::BlissMixerLab::Plugin::_cliCommand($request);
+    is($request->{status}, 'done', 'the matching transfer releases both players');
+    $handler->($client, sub {}); $handler->($other, sub {});
+    is($started, 2, 'both players can run DSTM after release');
+}
+
+{
+    no warnings qw(redefine once);
+    my @installed;
+    local $TestPrefs::values{'plugin.blissmixerlab'}{material_transfer_libraries} = 1;
+    local *Plugins::BlissMixerLab::MaterialLoader::install = sub { push @installed, $_[0]; return 1 };
+    ok(Plugins::BlissMixerLab::Plugin::_ensureMaterialLoader(), 'startup can upgrade the managed Material loader');
+    like($installed[0], qr{material-skin[\\/]custom\.js$}, 'startup upgrades only the Material customization file');
 }
 
 {
@@ -478,6 +614,17 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
     is(scalar @delivered, 0, 'a result prepared for a changed queue is never delivered');
     is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'discarding a stale queue result clears DSTM activity');
     is(scalar @retry_timers, 1, 'a changed queue schedules one fresh DSTM check');
+    {
+        my $library = 'jazz';
+        local *Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id = sub { $library };
+        $client->_pluginData->{DontStopTheMusic}{active} = 1;
+        $handler->($client, sub { push @delivered, $_[1] });
+        $library = 'christmas';
+        $pending->($client, ['wrong-library-result']);
+        is(scalar @delivered, 0, 'a result prepared for a changed player library is never delivered');
+        is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'discarding a changed-library result clears DSTM activity');
+        is(scalar @retry_timers, 2, 'a changed player library schedules one fresh DSTM check');
+    }
     $client->_pluginData->{DontStopTheMusic}{active} = 1;
     $handler->($client, sub { push @delivered, $_[1] });
     {
@@ -486,7 +633,7 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
     }
     is(scalar @delivered, 0, 'a result is not delivered after the player switches DSTM providers');
     is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'discarding a changed-provider result clears DSTM activity');
-    is(scalar @retry_timers, 1, 'switching DSTM providers does not schedule a Lab retry');
+    is(scalar @retry_timers, 2, 'switching DSTM providers does not schedule a Lab retry');
     $client->_pluginData->{DontStopTheMusic}{active} = 1;
     $handler->($client, sub { push @delivered, $_[1] });
     local *Plugins::BlissMixerLab::Plugin::_stopMixer = sub {};
@@ -496,7 +643,7 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
     $pending->($client, ['after-shutdown']);
     is(scalar @delivered, 0, 'a result is not delivered after Lab shuts down');
     is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'discarding a shutdown result clears DSTM activity');
-    is(scalar @retry_timers, 1, 'Lab shutdown does not schedule a new DSTM check');
+    is(scalar @retry_timers, 2, 'Lab shutdown does not schedule a new DSTM check');
 }
 
 {

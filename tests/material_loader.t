@@ -1,6 +1,6 @@
 use strict;
 use warnings;
-use Test::More tests => 19;
+use Test::More tests => 23;
 use File::Temp qw(tempdir);
 use File::Spec;
 require './BlissMixerLab/MaterialLoader.pm';
@@ -46,3 +46,9 @@ is(content(), $duplicate, 'extra-marker file is preserved');
 open $out, '>', $path or die $!; print {$out} "doSomething()"; close $out;
 ok(Plugins::BlissMixerLab::MaterialLoader::install($path), 'loader can follow unterminated user statement');
 like(content(), qr/^doSomething\(\)\n;\n\/\/ BLISSMIXERLAB/, 'loader is separated by an explicit semicolon');
+like(content(), qr/material-library-sync\.js\?[^']*'\s*\+\s*Date\.now\(\)/, 'loader uses a fresh script URL on each page load');
+my $old_loader = "// BLISSMIXERLAB MATERIAL LOADER BEGIN\n(function(){var s=document.createElement('script');s.src='/plugins/BlissMixerLab/material-library-sync.js';document.head.appendChild(s)}());\n// BLISSMIXERLAB MATERIAL LOADER END\n";
+open $out, '>', $path or die $!; print {$out} "before();\n", $old_loader, "after();\n"; close $out;
+ok(Plugins::BlissMixerLab::MaterialLoader::install($path), 'legacy loader is upgraded');
+like(content(), qr/^before\(\);\n.*Date\.now\(\).*after\(\);/s, 'upgrade preserves surrounding customization');
+unlike(content(), qr/material-library-sync\.js';/, 'upgrade removes the cacheable legacy URL');
