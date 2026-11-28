@@ -62,6 +62,14 @@ BLISSMIXERLAB_MIX_GROUP_BASE
 	EN	Matrix and base mixing
 	DE	Matrix und grundlegende Mix-Einstellungen
 
+BLISSMIXERLAB_LIBRARY_TRANSITION_RETRY
+	EN	Relax seed genre restriction after a player library change
+	DE	Seed-Stilrichtungsbeschränkung nach einem Wechsel der Player-Bibliothek lockern
+
+BLISSMIXERLAB_LIBRARY_TRANSITION_RETRY_DESC
+	EN	When a player library changes and its normal genre-restricted DSTM mix finds no tracks, retry once without the seed-derived genre restriction. The selected library and all other filters still apply. Normal genre filtering resumes after a successful mix.
+	DE	Wenn nach einem Wechsel der Player-Bibliothek der normale, nach Seed-Stilrichtungen eingeschränkte DSTM-Mix keine Titel findet, einmal ohne diese Einschränkung erneut suchen. Die ausgewählte Bibliothek und alle anderen Filter gelten weiterhin. Nach einem erfolgreichen Mix gilt wieder die normale Stilrichtungsbeschränkung.
+
 BLISSMIXERLAB_CHRISTMAS_EXCEPTION
 	EN	Allow Christmas tracks in selected virtual libraries
 	DE	Weihnachtstitel in ausgewählten virtuellen Bibliotheken zulassen

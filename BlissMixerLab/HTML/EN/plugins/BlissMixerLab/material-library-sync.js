@@ -202,6 +202,7 @@
             };
             let sync;
             let checkingConfig = false;
+            let homeRefreshTimer;
             const env = {
                 getPlayer: () => store.state.player && store.state.player.id,
                 getBrowsingLibrary: () => store.state.library,
@@ -212,7 +213,18 @@
                 applyBrowsingLibrary: value => {
                     const previous = store.state.library;
                     store.commit('setLibrary', value);
-                    if (store.state.library !== previous) bus.$emit('refresh-home');
+                    if (store.state.library !== previous) {
+                        const selected = store.state.library;
+                        const playerId = store.state.player && store.state.player.id;
+                        clearTimeout(homeRefreshTimer);
+                        // Material schedules a library-totals query after set-lib.
+                        // Avoid immediately starting its expensive home query alongside it.
+                        homeRefreshTimer = setTimeout(() => {
+                            if (store.state.library === selected && store.state.player && store.state.player.id === playerId) {
+                                bus.$emit('refresh-home');
+                            }
+                        }, 2000);
+                    }
                 },
                 on: (name, fn) => {
                     if (name === 'playerLibraryChanged') listeners[name] = fn;

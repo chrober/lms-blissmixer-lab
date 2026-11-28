@@ -70,6 +70,7 @@ sub beforeRender {
     $paramRef->{material_sync_to_player} = $material_sync->{toPlayer} ? 1 : 0;
     $paramRef->{material_sync_to_browser} = $material_sync->{toBrowser} ? 1 : 0;
     $paramRef->{material_transfer_libraries} = $prefs->get('material_transfer_libraries') ? 1 : 0;
+    $paramRef->{library_transition_genre_retry} = $prefs->get('library_transition_genre_retry') // 1;
     my $exceptions = $prefs->get('christmas_exception_libraries');
     $exceptions = [] unless ref $exceptions eq 'ARRAY';
     my %selected = map { $_ => 1 } grep { defined $_ && !ref $_ } @$exceptions;
@@ -105,6 +106,9 @@ sub beforeRender {
 
 sub handler {
     my ($class, $client, $paramRef) = @_;
+    if ($paramRef->{saveSettings} && $paramRef->{library_transition_genre_retry_present}) {
+        $prefs->set('library_transition_genre_retry', $paramRef->{library_transition_genre_retry} ? 1 : 0);
+    }
     if ($paramRef->{saveSettings} && $paramRef->{material_sync_present}) {
         my $new_config = {
             toPlayer => $paramRef->{material_sync_to_player} ? 1 : 0,

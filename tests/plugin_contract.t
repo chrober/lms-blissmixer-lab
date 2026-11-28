@@ -592,6 +592,49 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
     $handler->($client, sub { push @delivered, $_[1] });
     is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'a subsequent no-seed request also completes');
     {
+        my @attempts;
+        local *Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id = sub { 'christmas' };
+        local $TestPrefs::values{'plugin.blissmixerlab'}{library_transition_genre_retry} = 1;
+        local *Plugins::BlissMixerLab::Plugin::_dstmMix = sub {
+            my ($player, $callback, $filter) = @_;
+            push @attempts, $filter;
+            $callback->($player, $filter ? [] : ['christmas-result'], $filter ? 'no_candidates' : undef);
+        };
+        local $INC{'Slim/Music/VirtualLibraries.pm'} = __FILE__;
+        local *Slim::Music::VirtualLibraries::getRealId = sub { $_[1] };
+        Plugins::BlissMixerLab::Plugin::_libraryPreferenceChanged('libraryId', 'christmas', $client, '');
+        @delivered = ();
+        $handler->($client, sub { push @delivered, $_[1] });
+        is_deeply(\@attempts, [1, 0], 'after a library switch, an empty genre-filtered mix retries without the genre rule');
+        is_deeply($delivered[0], ['christmas-result'], 'the retry returns the new-library mix');
+        @attempts = (); @delivered = ();
+        $handler->($client, sub { push @delivered, $_[1] });
+        is_deeply(\@attempts, [1], 'successful transition restores normal genre filtering on the next mix');
+    }
+    {
+        my @attempts;
+        local *Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id = sub { 'jazz' };
+        local $TestPrefs::values{'plugin.blissmixerlab'}{library_transition_genre_retry} = 1;
+        local *Plugins::BlissMixerLab::Plugin::_dstmMix = sub { push @attempts, $_[2]; $_[1]->($_[0], []) };
+        Plugins::BlissMixerLab::Plugin::_recordLibraryTransition($client, 'christmas', 'jazz');
+        $handler->($client, sub { push @delivered, $_[1] });
+        is_deeply(\@attempts, [1], 'an unspecified failure does not trigger a relaxed retry');
+    }
+    {
+        my @attempts;
+        local *Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id = sub { 'other' };
+        local $TestPrefs::values{'plugin.blissmixerlab'}{library_transition_genre_retry} = 1;
+        local *Plugins::BlissMixerLab::Plugin::_dstmMix = sub {
+            push @attempts, $_[2];
+            @Slim::Player::Playlist::tracks = ('changed-while-running');
+            $_[1]->($_[0], [], 'no_candidates');
+        };
+        Plugins::BlissMixerLab::Plugin::_recordLibraryTransition($client, 'jazz', 'other');
+        $handler->($client, sub { push @delivered, $_[1] });
+        is_deeply(\@attempts, [1], 'a changed queue prevents a relaxed retry based on stale seeds');
+        @Slim::Player::Playlist::tracks = ('bandcamp-stream');
+    }
+    {
         local *Plugins::BlissMixerLab::Plugin::_dstmMix = sub { $_[1]->($_[0], ['local-result']) };
         $client->_pluginData->{DontStopTheMusic}{active} = 1;
         $handler->($client, sub { push @delivered, $_[1] });

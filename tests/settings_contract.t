@@ -138,6 +138,13 @@ is_deeply(
 
 my %request_host = (host => '192.168.1.111:9000');
 Plugins::BlissMixerLab::Settings->beforeRender(\%request_host);
+is($request_host{library_transition_genre_retry}, 1, 'genre retry is enabled by default');
+Plugins::BlissMixerLab::Settings->handler(undef, { library_transition_genre_retry_present => 1 });
+ok(!exists $TestSettingsPrefs::values{'plugin.blissmixerlab'}{library_transition_genre_retry}, 'unsaved edits do not change genre retry');
+Plugins::BlissMixerLab::Settings->handler(undef, { saveSettings => 1, library_transition_genre_retry_present => 1 });
+is($TestSettingsPrefs::values{'plugin.blissmixerlab'}{library_transition_genre_retry}, 0, 'saving unchecked disables genre retry');
+Plugins::BlissMixerLab::Settings->handler(undef, { saveSettings => 1, library_transition_genre_retry_present => 1, library_transition_genre_retry => 1 });
+is($TestSettingsPrefs::values{'plugin.blissmixerlab'}{library_transition_genre_retry}, 1, 'saving checked enables genre retry');
 is(
     $request_host{jsonrpc_url},
     'http://192.168.1.111:9000/jsonrpc.js',

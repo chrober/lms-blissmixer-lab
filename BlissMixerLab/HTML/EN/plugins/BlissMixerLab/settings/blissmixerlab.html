@@ -67,6 +67,11 @@
         <div class="prefDesc">[% "BLISSMIXERLAB_MATERIAL_TRANSFER_LIBRARIES_DESC" | string %]</div>
     [% END %]
 
+    [% WRAPPER settingGroup title="BLISSMIXERLAB_LIBRARY_TRANSITION_RETRY" desc="BLISSMIXERLAB_LIBRARY_TRANSITION_RETRY_DESC" %]
+        <input type="hidden" name="library_transition_genre_retry_present" value="1">
+        <input type="checkbox" name="library_transition_genre_retry" value="1" [% IF library_transition_genre_retry %]checked[% END %]>
+    [% END %]
+
     [% WRAPPER settingGroup title="BLISSMIXERLAB_CHRISTMAS_EXCEPTION" desc="BLISSMIXERLAB_CHRISTMAS_EXCEPTION_DESC" %]
         [% IF christmas_exception_choices.size %]
         <input type="hidden" name="christmas_exceptions_present" value="1">

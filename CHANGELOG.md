@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.2
+
+- Keep DSTM running during library scans and improve recovery after unavailable seeds.
+- Carry player libraries with Material queue transfers when enabled.
+- Refresh Material's home lists after a player-library change; coalesce and delay refreshes to reduce a Lyrion temporary-table lock, which is not yet fully fixed.
+- Optionally retry an empty genre-restricted DSTM mix after a player-library change, while preserving the new library and other filters.
+
 ## 0.11.1
 
 - Share candidate-library snapshots with Better Call Bliss and refresh previously used scopes after library scans.

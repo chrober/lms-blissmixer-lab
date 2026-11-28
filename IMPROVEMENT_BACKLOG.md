@@ -5,10 +5,66 @@ priority; sizes are rough engineering estimates, not time commitments.
 
 | Improvement | Intended outcome | Size | Status | Details |
 | --- | --- | ---: | --- | --- |
+| Prevent virtual-library playlist query locks | Address Lyrion's re-entrant temporary-table conflict upstream and investigate a guarded Lab-side compatibility fix for existing installations. | L | Reproduced; mitigation deployed; robust fixes proposed | [Virtual-library playlist query locks](#virtual-library-playlist-query-locks) |
 | Keep DSTM working during library scans | Continue adding eligible tracks while Lyrion scans, without blocking playback or violating the selected library. | L | Critical requirement; not yet verified | [DSTM during library scans](#dstm-during-library-scans) |
 | Continue DSTM after switching player libraries | Investigate and reliably continue an existing queue using candidates from the newly selected player library, including recovery after inventory failures. | L | Investigation needed | [Switching libraries during playback](#switching-libraries-during-playback) |
 | Continue DSTM from non-library tracks | Let Bliss (Lab) continue from eligible Bandcamp, YouTube, or other remote tracks when a reliable seed can be established. | XL | Research and design needed | [Remote and streaming seeds](#remote-and-streaming-seeds) |
 | Carry player libraries with transferred queues | Optionally make virtual libraries follow queues when Material moves, copies, or swaps them between players. | L | Local implementation; live verification outstanding | [Queue transfers and player libraries](#queue-transfers-and-player-libraries) |
+
+## Virtual-library playlist query locks
+
+**Goal:** Fix the underlying Lyrion issue for all clients while providing a
+safe way to use the fix before a Lyrion release is available. The Lab-side
+compatibility work and the upstream server fix are separate deliverables; neither
+has been implemented yet.
+
+### Evidence and current mitigation
+
+On 27 November 2026, changing a player's virtual library and refreshing Material
+home lists produced `DBD::SQLite::db do failed: database table is locked` on
+the Pi. At 19:40 and 19:46 the stack showed Material's `home-extra` album query
+yielding through `main::idleStreams`; during that query Material's scheduled
+library-totals update invoked Lyrion's playlist query. That query failed at
+`Slim/Schema/ResultSet/Playlist.pm` line 129 while dropping the temporary
+`library_playlists_<library_id>` table. No Lab DSTM retry appears in the error
+stack. The interaction can potentially occur without Lab; the trace alone
+does not establish which active SQLite statement held the lock.
+
+Lab's Material/player synchronization currently requests a home-list refresh
+when it changes the browsing library. This makes the overlap possible but is
+not its only potential trigger. In a controlled muted-player test, an immediate
+refresh reproduced the lock; a 750 ms delay also produced a lock. Four
+switches with a two-second delay produced no new lock, which is not proof of
+safety under load or multiple clients. A two-second, coalesced Lab refresh is
+currently deployed as a **timing-based mitigation**, not a verified fix.
+
+### Work to complete
+
+- **Lyrion:** Investigate replacing the per-library temporary-table drop and
+  recreation in `Slim/Schema/ResultSet/Playlist.pm` with an equivalent
+  parameterized, re-entrant query (for example `EXISTS`), avoiding schema
+  changes during the query. Prepare an upstream issue/change once verified.
+  Preserve all playlist types, virtual-library membership, remote/non-file
+  playlist items, search, folder queries, ordering and counts. Validate query
+  plans and performance with large libraries and playlists. This addresses the
+  observed schema-change conflict, not every possible SQLite lock.
+- **Lab:** Explore a narrowly scoped, guarded runtime compatibility patch for
+  affected Lyrion implementations while waiting for an upstream release. It
+  must not edit Material or Lyrion files, must verify compatibility before
+  patching, handle other extensions and plugin enable/disable/shutdown safely,
+  and log when it is applied, skipped or removed. Fail safe on unknown or
+  already-fixed server versions; do not overwrite another plugin's patch.
+  A server-wide method replacement has global effects and is not yet proven
+  safe: evaluate maintainability and whether to make it opt-in before shipping.
+- **Verify together:** Reproduce overlapping home-extra and library-totals
+  requests, including rapid switches, multiple clients and players, active
+  playback, and scans. Compare results and latency with the unpatched server;
+  verify no table-lock errors and no missing/incorrect playlists. Confirm the
+  fix works independently of Lab's own refresh request and that an unknown or
+  fixed Lyrion version remains untouched.
+- Once the compatibility fix is proven, reassess removing the two-second Lab
+  delay. Remove the compatibility patch when supported Lyrion versions include
+  the upstream fix, subject to safe detection and an explicit migration plan.
 
 ## DSTM during library scans
 
