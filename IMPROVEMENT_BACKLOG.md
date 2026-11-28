@@ -6,10 +6,11 @@ priority; sizes are rough engineering estimates, not time commitments.
 | Improvement | Intended outcome | Size | Status | Details |
 | --- | --- | ---: | --- | --- |
 | Prevent virtual-library playlist query locks | Address Lyrion's re-entrant temporary-table conflict upstream and investigate a guarded Lab-side compatibility fix for existing installations. | L | Reproduced; mitigation deployed; robust fixes proposed | [Virtual-library playlist query locks](#virtual-library-playlist-query-locks) |
-| Keep DSTM working during library scans | Continue adding eligible tracks while Lyrion scans, without blocking playback or violating the selected library. | L | Critical requirement; not yet verified | [DSTM during library scans](#dstm-during-library-scans) |
-| Continue DSTM after switching player libraries | Investigate and reliably continue an existing queue using candidates from the newly selected player library, including recovery after inventory failures. | L | Investigation needed | [Switching libraries during playback](#switching-libraries-during-playback) |
+| Harden DSTM during library scans | Extend coverage of the released scan-safe scoped inventory path under concurrent changes and platform-specific failures. | L | Released and live-tested; further edge-case testing remains | [DSTM during library scans](#dstm-during-library-scans) |
+| Harden DSTM after switching player libraries | Extend verification of the released library-transition retry and recovery paths, including concurrent scans and mixed seeds. | L | Released; further edge-case testing remains | [Switching libraries during playback](#switching-libraries-during-playback) |
 | Continue DSTM from non-library tracks | Let Bliss (Lab) continue from eligible Bandcamp, YouTube, or other remote tracks when a reliable seed can be established. | XL | Research and design needed | [Remote and streaming seeds](#remote-and-streaming-seeds) |
-| Carry player libraries with transferred queues | Optionally make virtual libraries follow queues when Material moves, copies, or swaps them between players. | L | Local implementation; live verification outstanding | [Queue transfers and player libraries](#queue-transfers-and-player-libraries) |
+| Harden player-library queue transfers | Further verify the released opt-in copy, move and swap behavior under synchronized players, concurrency and partial failures. | L | Released and live-tested; exceptional cases remain | [Queue transfers and player libraries](#queue-transfers-and-player-libraries) |
+| Improve exact-credit real-time guidance | Investigate a faster reusable identity and aggregation path so exact Bliss-credit artist history can participate within Lab's real-time budget. | L | Deferred; current Lab sessions leave that artist guidance neutral | [Library Signals design](https://github.com/chrober/lms-guidance-library-signals/blob/main/LISTENING_HISTORY_AGGREGATES_DESIGN.md) |
 
 ## Virtual-library playlist query locks
 
@@ -67,6 +68,11 @@ currently deployed as a **timing-based mitigation**, not a verified fix.
   the upstream fix, subject to safe detection and an explicit migration plan.
 
 ## DSTM during library scans
+
+**Current status:** The scan-safe shared-inventory path is released. A real Pi
+test added tracks within the selected virtual library during an active scan.
+The observations and proposed checks below are retained as historical evidence
+and additional reliability work, not a claim that the feature is unimplemented.
 
 **Requirement: Bliss (Lab) DSTM must continue working while a Lyrion library
 scan is active.** A scan must not indefinitely prevent eligible tracks from
@@ -132,6 +138,11 @@ added, playback and the UI stay responsive, other players are unaffected, and
 normal freshness and refresh behavior resumes after the scan.
 
 ## Switching libraries during playback
+
+**Current status:** Lab has a released, configurable genre-preference retry
+after a player-library change; it retains the selected library and other hard
+filters. The historical incident below motivated it. Mixed seeds, concurrent
+scans and failure recovery still merit broader testing.
 
 On 14 November 2026, while an album from “Alles ohne Hörbücher” was playing,
 the browsing and player library were switched to “Christmas”. The expected
@@ -230,7 +241,7 @@ virtual library stick with its queue:
   happens to the source player's library after its queue is cleared.
 - **Swap:** both players adopt the library associated with their incoming queue.
 
-The local implementation hooks Material's transfer command, captures both
+The released implementation hooks Material's transfer command, captures both
 effective libraries before the transfer, and updates them after a successful
 response. It warns if a lookup or update fails, or a concurrent change is
 observed. Material's own **Adjust player library** option must be disabled.
