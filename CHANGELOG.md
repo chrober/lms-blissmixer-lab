@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.3
+
+- Fix native guidance policy serialization so configured numeric influences
+  apply to track, album and artist listening-history signals.
+
 ## 0.11.2
 
 - Keep DSTM running during library scans and improve recovery after unavailable seeds.

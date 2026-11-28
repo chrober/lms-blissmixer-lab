@@ -2030,6 +2030,14 @@ sub _guidanceHostPayload {
     $config = {} unless ref($config) eq 'HASH';
     $request = {} unless ref($request) eq 'HASH';
     $policy = {} unless ref($policy) eq 'HASH';
+    # LMS preferences can be string-valued even after validation. The native
+    # host consumes influence settings as JSON numbers, not numeric strings.
+    my %wirePolicy = %$policy;
+    for my $key (keys %wirePolicy) {
+        next unless $key =~ /_influence\z/ && defined $wirePolicy{$key}
+            && $wirePolicy{$key} =~ /^-?\d+\z/;
+        $wirePolicy{$key} = 0 + $wirePolicy{$key};
+    }
     return {
         request_version => 'guidance_host_request_v1',
         job_id => $request->{job_id} || 'blissmixerlab',
@@ -2043,7 +2051,7 @@ sub _guidanceHostPayload {
             artifacts => ref($config->{artifacts}) eq 'ARRAY' ? $config->{artifacts} : [],
             resources => ref($config->{resources}) eq 'ARRAY' ? $config->{resources} : [],
         },
-        policy => $policy,
+        policy => \%wirePolicy,
         anchors => ref($request->{anchors}) eq 'ARRAY' ? $request->{anchors} : [],
         context => ref($request->{context}) eq 'HASH' ? $request->{context} : {
             scope => 'global', left_anchor_id => undef,

@@ -1285,6 +1285,23 @@ is_deeply($native_guidance_payload->{candidates},
 unlike(JSON::PP::encode_json($native_guidance_payload), qr/test-secret/,
     'the direct Last.fm API key never enters the native guidance payload');
 
+my $stringified_influences = {
+    playcount_influence => '-70',
+    album_playcount_influence => '-30',
+    artist_last_played_influence => '-10',
+    artist_identity_mode => 'primary_artist',
+};
+Plugins::BlissMixerLab::GuidanceProviderAdapter::has_active_influence($stringified_influences);
+require JSON::XS;
+my $serialized_policy = JSON::XS->new->encode(
+    Plugins::BlissMixerLab::Plugin::_guidanceHostPayload({}, {}, $stringified_influences)->{policy}
+);
+like($serialized_policy, qr/"playcount_influence":-70(?:[,}])/, 'play-count influence remains a JSON number after influence detection');
+like($serialized_policy, qr/"album_playcount_influence":-30(?:[,}])/, 'album influence remains a JSON number after influence detection');
+like($serialized_policy, qr/"artist_last_played_influence":-10(?:[,}])/, 'artist influence remains a JSON number after influence detection');
+like($serialized_policy, qr/"artist_identity_mode":"primary_artist"/, 'provider identity policy remains a JSON string');
+is($stringified_influences->{album_playcount_influence}, '-30', 'building the wire policy does not mutate the resolved settings');
+
 Plugins::BlissMixerLab::Plugin::_dispatchGuidanceDiagnostics(
     {
         available => 1,
