@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.4
+
+- Clarify and regroup the learned matrix, track selection and Material library settings.
+- Replace the two library synchronization checkboxes with a four-mode selector and preserve existing preferences.
+- Disable conflicting Lab controls when Material manages the player's library, with a localized link to Material settings.
+
 ## 0.11.3
 
 - Fix native guidance policy serialization so configured numeric influences

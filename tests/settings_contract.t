@@ -59,7 +59,9 @@ BEGIN {
     $INC{'Slim/Utils/PluginManager.pm'} = __FILE__;
 
     package Slim::Utils::Strings;
-    sub string { return "localized:$_[0]" }
+    our $material_label_missing = 0;
+    sub string { return undef if $_[0] eq 'PLUGIN_MATERIAL_SKIN_SET_PLAYER_LIB' && $material_label_missing; return "localized:$_[0]" }
+    sub stringExists { return !$material_label_missing }
     sub import {
         no strict 'refs';
         *{caller() . '::string'} = \&string;
@@ -138,6 +140,13 @@ is_deeply(
 
 my %request_host = (host => '192.168.1.111:9000');
 Plugins::BlissMixerLab::Settings->beforeRender(\%request_host);
+is($request_host{material_player_library_label}, 'localized:PLUGIN_MATERIAL_SKIN_SET_PLAYER_LIB', 'warning uses Material setting translation');
+{
+    local $Slim::Utils::Strings::material_label_missing = 1;
+    my %view;
+    Plugins::BlissMixerLab::Settings->beforeRender(\%view);
+    is($view{material_player_library_label}, 'localized:BLISSMIXERLAB_MATERIAL_SETTING_FALLBACK', 'warning falls back when Material translation is unavailable');
+}
 is($request_host{library_transition_genre_retry}, 1, 'genre retry is enabled by default');
 Plugins::BlissMixerLab::Settings->handler(undef, { library_transition_genre_retry_present => 1 });
 ok(!exists $TestSettingsPrefs::values{'plugin.blissmixerlab'}{library_transition_genre_retry}, 'unsaved edits do not change genre retry');
@@ -414,21 +423,45 @@ like($template, qr/restoreSectionState\('guidance-providers-section', false\)/,
 
 my $temp_prefs = tempdir(CLEANUP => 1);
 $TestSettingsPrefs::directory = $temp_prefs;
+for my $case (
+    ['off', 0, 0], ['to_player', 1, 0], ['to_browser', 0, 1], ['both', 1, 1],
+) {
+    my ($mode, $player, $browser) = @$case;
+    $TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_sync_config} = {toPlayer => $player, toBrowser => $browser};
+    my %view;
+    Plugins::BlissMixerLab::Settings->beforeRender(\%view);
+    is($view{material_sync_mode}, $mode, "existing settings display as $mode");
+    Plugins::BlissMixerLab::Settings->handler(undef, {saveSettings => 1, material_sync_present => 1, material_sync_mode => $mode});
+    is_deeply($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_sync_config}, {toPlayer => $player, toBrowser => $browser}, "saving $mode preserves both directions");
+}
+$TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_transfer_libraries} = 1;
+$TestSettingsPrefs::values{'plugin.material-skin'}{setPlayerLibrary} = 1;
+my %conflict_view;
+Plugins::BlissMixerLab::Settings->beforeRender(\%conflict_view);
+ok($conflict_view{material_library_conflict}, 'server Material setting marks conflicting controls disabled');
+Plugins::BlissMixerLab::Settings->handler(undef, {saveSettings => 1, material_sync_present => 1});
+is_deeply($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_sync_config}, {toPlayer => 1, toBrowser => 1}, 'save during conflict retains synchronization preferences');
+is($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_transfer_libraries}, 1, 'save during conflict retains queue transfer preference');
+Plugins::BlissMixerLab::Settings->handler(undef, {saveSettings => 1, material_sync_present => 1, material_sync_mode => 'off'});
+is_deeply($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_sync_config}, {toPlayer => 1, toBrowser => 1}, 'stale or forged submission cannot change disabled preferences');
+$TestSettingsPrefs::values{'plugin.material-skin'}{setPlayerLibrary} = 0;
+Plugins::BlissMixerLab::Settings->handler(undef, {saveSettings => 1, material_sync_present => 1});
+is_deeply($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_sync_config}, {toPlayer => 1, toBrowser => 1}, 'a stale disabled form cannot erase settings after conflict clears');
 my $config_before = $TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_sync_config};
 Plugins::BlissMixerLab::Settings->handler(undef, { material_sync_present => 1, material_sync_to_player => 1 });
 is($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_sync_config}, $config_before, 'unsaved changes do not activate synchronization');
-my %save_sync = (saveSettings => 1, material_sync_present => 1, material_sync_to_player => 1, christmas_exceptions_present => 1, christmas_exception_christmas => 1);
+my %save_sync = (saveSettings => 1, material_sync_present => 1, material_sync_mode => 'to_player', christmas_exceptions_present => 1, christmas_exception_christmas => 1);
 Plugins::BlissMixerLab::Settings->handler(undef, \%save_sync);
 is_deeply($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_sync_config}, {toPlayer => 1, toBrowser => 0}, 'save persists independent synchronization directions');
 is_deeply($TestSettingsPrefs::values{'plugin.blissmixerlab'}{christmas_exception_libraries}, ['christmas'], 'save persists selected library identity');
 ok(-e File::Spec->catfile($temp_prefs, 'material-skin', 'custom.js'), 'save installs Material loader');
-my %disable_sync = (saveSettings => 1, material_sync_present => 1);
+my %disable_sync = (saveSettings => 1, material_sync_present => 1, material_sync_mode => 'off');
 Plugins::BlissMixerLab::Settings->handler(undef, \%disable_sync);
 is_deeply($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_sync_config}, {toPlayer => 0, toBrowser => 0}, 'disabling is saved');
-my %save_transfer = (saveSettings => 1, material_sync_present => 1, material_transfer_libraries => 1);
+my %save_transfer = (saveSettings => 1, material_sync_present => 1, material_sync_mode => 'off', material_transfer_libraries => 1);
 Plugins::BlissMixerLab::Settings->handler(undef, \%save_transfer);
 is($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_transfer_libraries}, 1, 'queue library transfer is saved independently of synchronization');
-my %disable_transfer = (saveSettings => 1, material_sync_present => 1);
+my %disable_transfer = (saveSettings => 1, material_sync_present => 1, material_sync_mode => 'off');
 Plugins::BlissMixerLab::Settings->handler(undef, \%disable_transfer);
 is($TestSettingsPrefs::values{'plugin.blissmixerlab'}{material_transfer_libraries}, 0, 'queue library transfer can be disabled');
 

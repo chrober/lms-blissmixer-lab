@@ -59,14 +59,6 @@
         </select>
     [% END %]
 
-    [% WRAPPER settingGroup title="BLISSMIXERLAB_MATERIAL_SYNC" desc="BLISSMIXERLAB_MATERIAL_SYNC_DESC" %]
-        <input type="hidden" name="material_sync_present" value="1">
-        <label><input type="checkbox" name="material_sync_to_player" value="1" [% IF material_sync_to_player %]checked[% END %]> [% "BLISSMIXERLAB_MATERIAL_SYNC_TO_PLAYER" | string %]</label><br>
-        <label><input type="checkbox" name="material_sync_to_browser" value="1" [% IF material_sync_to_browser %]checked[% END %]> [% "BLISSMIXERLAB_MATERIAL_SYNC_TO_BROWSER" | string %]</label><br>
-        <label><input type="checkbox" name="material_transfer_libraries" value="1" [% IF material_transfer_libraries %]checked[% END %]> [% "BLISSMIXERLAB_MATERIAL_TRANSFER_LIBRARIES" | string %]</label>
-        <div class="prefDesc">[% "BLISSMIXERLAB_MATERIAL_TRANSFER_LIBRARIES_DESC" | string %]</div>
-    [% END %]
-
     [% WRAPPER settingGroup title="BLISSMIXERLAB_LIBRARY_TRANSITION_RETRY" desc="BLISSMIXERLAB_LIBRARY_TRANSITION_RETRY_DESC" %]
         <input type="hidden" name="library_transition_genre_retry_present" value="1">
         <input type="checkbox" name="library_transition_genre_retry" value="1" [% IF library_transition_genre_retry %]checked[% END %]>
@@ -86,7 +78,6 @@
     [% WRAPPER settingGroup title="BLISSMIXERLAB_LAST_PLAYED_INFLUENCE" desc="BLISSMIXERLAB_LAST_PLAYED_INFLUENCE_DESC" %]
         <input type="number" min="-100" max="100" step="1" class="stdedit sliderInput_-100_100_1" name="pref_last_played_influence" id="last_played_influence" value="[% prefs.last_played_influence %]" size="5">
     [% END %]
-
     [% WRAPPER settingGroup title="BLISSMIXERLAB_LAST_PLAYED_HORIZON" desc="BLISSMIXERLAB_LAST_PLAYED_HORIZON_DESC" %]
         <input type="number" min="30" max="1825" step="1" class="stdedit" name="pref_last_played_horizon_days" id="last_played_horizon_days" value="[% prefs.last_played_horizon_days %]" size="6">
     [% END %]
@@ -98,6 +89,22 @@
     [% WRAPPER settingGroup title="BLISSMIXERLAB_LIBRARY_AGE_HORIZON" desc="BLISSMIXERLAB_LIBRARY_AGE_HORIZON_DESC" %]
         <input type="number" min="30" max="3650" step="1" class="stdedit" name="pref_library_age_horizon_days" id="library_age_horizon_days" value="[% prefs.library_age_horizon_days %]" size="6">
     [% END %]
+    [% END %]
+    <h3 class="experimental-setting-group">[% "BLISSMIXERLAB_MIX_GROUP_MATERIAL" | string %]</h3>
+    [% WRAPPER settingGroup title="BLISSMIXERLAB_MATERIAL_SYNC" desc="BLISSMIXERLAB_MATERIAL_SYNC_DESC" %]
+        <input type="hidden" name="material_sync_present" value="1">
+        <select class="stdedit" name="material_sync_mode" [% IF material_library_conflict %]disabled[% END %]>
+            <option value="off" [% IF material_sync_mode == 'off' %]selected[% END %]>[% "BLISSMIXERLAB_MATERIAL_SYNC_OFF" | string %]</option>
+            <option value="to_player" [% IF material_sync_mode == 'to_player' %]selected[% END %]>[% "BLISSMIXERLAB_MATERIAL_SYNC_TO_PLAYER" | string %]</option>
+            <option value="to_browser" [% IF material_sync_mode == 'to_browser' %]selected[% END %]>[% "BLISSMIXERLAB_MATERIAL_SYNC_TO_BROWSER" | string %]</option>
+            <option value="both" [% IF material_sync_mode == 'both' %]selected[% END %]>[% "BLISSMIXERLAB_MATERIAL_SYNC_BOTH" | string %]</option>
+        </select>
+        [% IF material_library_conflict %]<p>[% material_player_library_label = material_player_library_label | html %][% "BLISSMIXERLAB_MATERIAL_SYNC_CONFLICT" | string(material_player_library_label) %]</p>[% END %]
+    [% END %]
+
+    [% WRAPPER settingGroup title="BLISSMIXERLAB_MATERIAL_TRANSFER_LIBRARIES" desc="BLISSMIXERLAB_MATERIAL_TRANSFER_LIBRARIES_DESC" %]
+        <input type="checkbox" name="material_transfer_libraries" value="1" [% IF material_transfer_libraries %]checked[% END %] [% IF material_library_conflict %]disabled[% END %]>
+        [% IF material_library_conflict %]<p>[% "BLISSMIXERLAB_MATERIAL_SYNC_CONFLICT" | string(material_player_library_label) %]</p>[% END %]
     [% END %]
     <br/><hr style="opacity:0.4" class="sub-sep"/><br/>
     </div>

@@ -30,6 +30,7 @@ use Plugins::BlissMixerLab::MaterialLoader;
 
 my $prefs = preferences('plugin.blissmixerlab');
 my $serverprefs = preferences('server');
+my $materialprefs = preferences('plugin.material-skin');
 
 sub name {
     return Slim::Web::HTTP::CSRF->protectName('BLISSMIXERLAB');
@@ -69,6 +70,13 @@ sub beforeRender {
     $material_sync = {} unless ref $material_sync eq 'HASH';
     $paramRef->{material_sync_to_player} = $material_sync->{toPlayer} ? 1 : 0;
     $paramRef->{material_sync_to_browser} = $material_sync->{toBrowser} ? 1 : 0;
+    $paramRef->{material_sync_mode} = $material_sync->{toPlayer}
+        ? ($material_sync->{toBrowser} ? 'both' : 'to_player')
+        : ($material_sync->{toBrowser} ? 'to_browser' : 'off');
+    $paramRef->{material_library_conflict} = $materialprefs->get('setPlayerLibrary') ? 1 : 0;
+    $paramRef->{material_player_library_label} = Slim::Utils::Strings::stringExists('PLUGIN_MATERIAL_SKIN_SET_PLAYER_LIB')
+        ? string('PLUGIN_MATERIAL_SKIN_SET_PLAYER_LIB')
+        : string('BLISSMIXERLAB_MATERIAL_SETTING_FALLBACK');
     $paramRef->{material_transfer_libraries} = $prefs->get('material_transfer_libraries') ? 1 : 0;
     $paramRef->{library_transition_genre_retry} = $prefs->get('library_transition_genre_retry') // 1;
     my $exceptions = $prefs->get('christmas_exception_libraries');
@@ -109,10 +117,14 @@ sub handler {
     if ($paramRef->{saveSettings} && $paramRef->{library_transition_genre_retry_present}) {
         $prefs->set('library_transition_genre_retry', $paramRef->{library_transition_genre_retry} ? 1 : 0);
     }
-    if ($paramRef->{saveSettings} && $paramRef->{material_sync_present}) {
+    if ($paramRef->{saveSettings} && $paramRef->{material_sync_present}
+        && !$materialprefs->get('setPlayerLibrary')
+        && defined $paramRef->{material_sync_mode}
+        && $paramRef->{material_sync_mode} =~ /\A(?:off|to_player|to_browser|both)\z/) {
+        my $mode = $paramRef->{material_sync_mode};
         my $new_config = {
-            toPlayer => $paramRef->{material_sync_to_player} ? 1 : 0,
-            toBrowser => $paramRef->{material_sync_to_browser} ? 1 : 0,
+            toPlayer => ($mode eq 'to_player' || $mode eq 'both') ? 1 : 0,
+            toBrowser => ($mode eq 'to_browser' || $mode eq 'both') ? 1 : 0,
         };
         my $transfer_libraries = $paramRef->{material_transfer_libraries} ? 1 : 0;
         my $ok = 1;

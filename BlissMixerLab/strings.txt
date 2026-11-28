@@ -51,16 +51,20 @@ BLISSMIXERLAB_SETTINGS_NOTE
 	DE	BlissMixerLab verwendet die Einstellungen für Mischstrategie, Kandidatenauswahl, Filter, Seeds und Stilrichtungen von Bliss Mixer. Hier werden nur experimentelle Einstellungen angezeigt.
 
 BLISSMIXERLAB_MIX_SETTINGS
-	EN	Experimental mix settings
-	DE	Experimentelle Mix-Einstellungen
+	EN	Experimental settings
+	DE	Experimentelle Einstellungen
 
 BLISSMIXERLAB_MIX_SETTINGS_NOTE
-	EN	These settings extend the candidate selection produced by Bliss Mixer.
-	DE	Diese Einstellungen erweitern die Kandidatenauswahl von Bliss Mixer.
+	EN	Configure Bliss Mixer Lab's track selection and library behavior.
+	DE	Konfigurieren Sie die Titelauswahl und das Bibliotheksverhalten von Bliss Mixer Lab.
 
 BLISSMIXERLAB_MIX_GROUP_BASE
-	EN	Matrix and base mixing
-	DE	Matrix und grundlegende Mix-Einstellungen
+	EN	Learned matrix and track selection
+	DE	Gelernte Matrix und Titelauswahl
+
+BLISSMIXERLAB_MIX_GROUP_MATERIAL
+	EN	Material and player libraries
+	DE	Material und Player-Bibliotheken
 
 BLISSMIXERLAB_LIBRARY_TRANSITION_RETRY
 	EN	Relax seed genre restriction after a player library change
@@ -83,8 +87,24 @@ BLISSMIXERLAB_MATERIAL_SYNC
 	DE	Material- und Player-Bibliothek synchronisieren
 
 BLISSMIXERLAB_MATERIAL_SYNC_DESC
-	EN	The first option immediately applies a library selected in Material to the selected player. The second makes Material follow the player's library, including when switching players. With both enabled, participating Material clients follow the library of their selected player. Disable Material's “Adjust player library” option for Lab synchronization to work. Reload each Material client after changing these settings.
-	DE	Die erste Option überträgt eine Bibliotheksauswahl in Material sofort auf den ausgewählten Player. Die zweite übernimmt umgekehrt dessen Bibliothek in Material – auch beim Wechsel zu einem anderen Player. Sind beide Optionen aktiv, folgen teilnehmende Material-Clients der Bibliothek des jeweils ausgewählten Players. Deaktivieren Sie in Material „Bibliothek des Players anpassen“, damit die Lab-Synchronisierung funktioniert. Laden Sie nach Änderungen jeden Material-Client neu.
+	EN	Choose whether a library selection in Material updates the selected player, whether Material follows the selected player's library, or both. Reload each Material client after changing this setting.
+	DE	Legen Sie fest, ob eine Bibliotheksauswahl in Material den ausgewählten Player ändert, ob Material der Bibliothek des ausgewählten Players folgt oder beides. Laden Sie nach Änderungen jeden Material-Client neu.
+
+BLISSMIXERLAB_MATERIAL_SYNC_OFF
+	EN	Off
+	DE	Aus
+
+BLISSMIXERLAB_MATERIAL_SYNC_BOTH
+	EN	Synchronize in both directions
+	DE	In beide Richtungen synchronisieren
+
+BLISSMIXERLAB_MATERIAL_SYNC_CONFLICT
+	EN	To use this setting, disable “%s” in the <a href="/plugins/MaterialSkin/settings/basic.html">Material Skin settings</a>.
+	DE	Um diese Einstellung zu verwenden, deaktivieren Sie „%s“ in den <a href="/plugins/MaterialSkin/settings/basic.html">Material-Skin-Einstellungen</a>.
+
+BLISSMIXERLAB_MATERIAL_SETTING_FALLBACK
+	EN	Set player's library
+	DE	Bibliothek des Players anpassen
 
 BLISSMIXERLAB_MATERIAL_SYNC_TO_PLAYER
 	EN	Change the player's library when selecting a library in Material
@@ -103,8 +123,8 @@ BLISSMIXERLAB_MATERIAL_TRANSFER_LIBRARIES
 	DE	Player-Bibliotheken beim Kopieren, Verschieben oder Tauschen von Warteschlangen in Material übernehmen
 
 BLISSMIXERLAB_MATERIAL_TRANSFER_LIBRARIES_DESC
-	EN	The destination player adopts the source queue's library; when swapping, both libraries follow their queues. During a swap, the player libraries briefly include all tracks so Material can transfer the complete queues. Disable Material's “Adjust player library” option and reload each Material client before using this setting.
-	DE	Der Zielplayer übernimmt die Bibliothek der Quell-Warteschlange; beim Tauschen folgen beide Bibliotheken ihren Warteschlangen. Während des Tauschs umfassen die Player-Bibliotheken kurzzeitig alle Titel, damit Material die vollständigen Warteschlangen übertragen kann. Deaktivieren Sie in Material „Bibliothek des Players anpassen“ und laden Sie jeden Material-Client neu, bevor Sie diese Option verwenden.
+	EN	The destination player adopts the source queue's library; when swapping, both libraries follow their queues. During a swap, the player libraries briefly include all tracks so Material can transfer the complete queues. Reload each Material client after changing this setting.
+	DE	Der Zielplayer übernimmt die Bibliothek der Quell-Warteschlange; beim Tauschen folgen beide Bibliotheken ihren Warteschlangen. Während des Tauschs umfassen die Player-Bibliotheken kurzzeitig alle Titel, damit Material die vollständigen Warteschlangen übertragen kann. Laden Sie nach Änderungen jeden Material-Client neu.
 
 BLISSMIXERLAB_MATERIAL_TRANSFER_FAILED
 	EN	The queue was transferred, but its player library could not be updated. Check the player libraries.
