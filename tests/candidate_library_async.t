@@ -1,6 +1,13 @@
 use strict;
 use warnings;
 use Test::More;
+BEGIN {
+    if (my $root = $ENV{BLISS_TEST_LMS_CPAN}) {
+        require Config;
+        my ($version) = $Config::Config{version} =~ /^(\d+\.\d+)/;
+        unshift @INC, "$root/arch/$version/$Config::Config{archname}", "$root/arch/$version", $root;
+    }
+}
 use DBI;
 use File::Spec;
 use File::Temp qw(tempdir);
@@ -166,7 +173,14 @@ ok($called && $error && !$snapshot, 'changed scan generation rejects an in-fligh
         my $timer = shift @Slim::Utils::Timers::pending;
         $timer->(); sleep 0.02;
     }
-    ok($called && $error && !$snapshot, 'same-connection membership changes reject an in-flight snapshot even if file metadata appears unchanged');
+    my $current_paths;
+    if ($snapshot) {
+        open my $fh, '<:raw', $snapshot->filename or die $!;
+        $current_paths = JSON::PP->new->utf8->decode(do { local $/; <$fh> });
+        close $fh;
+    }
+    ok($called && !$error && $snapshot, 'same-connection membership change retries with a fresh validation session');
+    is_deeply($current_paths, ['inside.flac'], 'retry uses the current membership rather than the stale in-flight snapshot');
 }
 {
     my ($primed, $prime_error, $prime_done);

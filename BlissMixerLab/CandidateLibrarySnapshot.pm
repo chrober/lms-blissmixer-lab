@@ -87,7 +87,8 @@ sub _reuse_snapshot_async {
             && join(':', @initial[@fields]) eq join(':', @path[@fields]);
         my $current_roots = Slim::Utils::Misc::getMediaDirs('audio') || [];
         my $valid = defined($read) && $same_file && $sha->hexdigest eq $memo->{sha256}
-            && eval { _memo_current($memo, $lms, $bliss, $current_roots) };
+            && eval { _memo_current($memo, $lms, $bliss, $current_roots) }
+            && (!defined($client) || (eval { resolve_library_id($client) } || '') eq $id);
         delete $foreground_jobs{$token};
         undef $step;
         if ($valid) {
@@ -161,9 +162,14 @@ sub _source_state {
 }
 
 sub prepare_async {
-    my ($client, $id, $bliss_path, $callback) = @_;
+    my ($client, $id, $bliss_path, $callback, $retry_count) = @_;
+    $retry_count ||= 0;
     die 'Candidate snapshot callback is required' unless ref($callback) eq 'CODE';
     unless (defined($id) && length($id)) { $callback->(undef, undef); return 1 }
+    if (defined($client) && (eval { resolve_library_id($client) } || '') ne $id) {
+        $callback->(undef, 'Player library changed while preparing candidates');
+        return 1;
+    }
     require Slim::Music::VirtualLibraries;
     my $real = Slim::Music::VirtualLibraries->getRealId($id);
     unless (defined($real) && $real eq $id) {
@@ -215,11 +221,11 @@ sub prepare_async {
         is_current => sub {
             my $current_id = Slim::Music::VirtualLibraries->getRealId($id);
             return 0 unless defined($current_id) && $current_id eq $id;
+            return 0 if defined($client) && (resolve_library_id($client) || '') ne $id;
             if ($scan_snapshot) {
                 my $current_roots = Slim::Utils::Misc::getMediaDirs('audio') || [];
                 return 0 unless Plugins::BlissLibrary::JsonCodec::canonical()->encode($current_roots)
                     eq Plugins::BlissLibrary::JsonCodec::canonical()->encode($roots);
-                return 0 if defined($client) && (resolve_library_id($client) || '') ne $id;
                 return 1;
             }
             local $Plugins::BlissLibrary::SourceIdentity::session = $observer;
@@ -249,6 +255,25 @@ sub prepare_async {
         }
         if ($result->{state} eq 'running' || $result->{state} eq 'cancelling') {
             Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 0.25, $poll);
+            return;
+        }
+        if ($result->{state} eq 'failed' && $retry_count < 2
+            && ($result->{error} || '') =~ /\ADatabase changed during validation session:/) {
+            undef $poll;
+            Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 0.25, sub {
+                return if $notified;
+                if (defined($client) && (eval { resolve_library_id($client) } || '') ne $id) {
+                    delete $foreground_jobs{$token};
+                    $entry->{finish}->(undef, 'Player library changed while preparing candidates');
+                    return;
+                }
+                delete $foreground_jobs{$token};
+                my $started = eval {
+                    prepare_async($client, $id, $bliss_path, sub { $entry->{finish}->(@_) }, $retry_count + 1);
+                    1;
+                };
+                $entry->{finish}->(undef, $@ || 'Candidate library preparation failed') unless $started;
+            });
             return;
         }
         undef $poll;
