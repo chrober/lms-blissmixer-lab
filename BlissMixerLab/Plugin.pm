@@ -1708,6 +1708,7 @@ sub _dstmMix {
                 }
             }
 
+            my $queue_stamp = $client->currentPlaylistUpdateTime();
             _prepareCandidateLibraryForMix($client, $dbPath, sub {
             my ($candidate_snapshot, $candidate_library_id, $prepare_error) = @_;
             if ($prepare_error) {
@@ -1853,43 +1854,21 @@ sub _dstmMix {
                     } else {
                         main::DEBUGLOG && $log->debug("Num tracks to use:" . scalar(@$tracks));
                         if (scalar @$tracks > 0) {
-                            my $localSignals = $providerLocalSignals
-                                ? Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider(
-                                    \@trackObjs,
-                                    $providerGuidance->{provider},
-                                    $providerGuidance->{resolved},
-                                    int(time()),
-                                    {
-                                        trusted_context => Plugins::BlissMixerLab::GuidanceProviderAdapter::trusted_context_from_mix_request($jsonData),
-                                        host_capabilities => sub {
-                                            return _guidanceHostCapabilities($mixerPort);
-                                        },
-                                        native_config => sub {
-                                            return Plugins::BlissGuidance::Discovery::native_spi_config(@_);
-                                        },
-                                        score_batch => sub {
-                                            return _scoreGuidanceThroughMixer(
-                                                $mixerPort, @_, $providerGuidance->{resolved}{effective},
-                                                $providerGuidance->{provider},
-                                            );
-                                        },
-                                    },
-                                ) : $localLibraryWeighting
-                                ? Plugins::BlissMixerLab::LocalLibrarySignals::prepare(
-                                    \@trackObjs,
-                                    $lastPlayedInfluence,
-                                    $libraryAgeInfluence,
-                                    undef,
-                                    undef,
-                                    $lastPlayedHorizonDays,
-                                    $libraryAgeHorizonDays,
-                                )
-                                : undef;
+                            my $still_current = sub {
+                                return Plugins::BlissMixerLab::GuidanceProviderAdapter::mix_context_is_current(
+                                    $queue_stamp, $candidate_library_id,
+                                    sub { $client->currentPlaylistUpdateTime() },
+                                    sub { Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id($client) },
+                                );
+                            };
+                            my $complete_selection = sub {
+                            my $localSignals = shift;
+                            unless ($still_current->()) { $cb->($client, []); return }
                             if ($lastfmWeighting || $lastfmTrackGuidance) {
                                 my @lastfmArgs = (
                                     \@seedsToUse, \@trackObjs, $dstm_tracks, sub {
                                         my $weightedUrls = shift;
-                                        $cb->($client, $weightedUrls);
+                                        $cb->($client, $still_current->() ? $weightedUrls : []);
                                     }, $lastfmWeighting,
                                     $lastfmArtistStrategy eq 'target_share'
                                         ? $lastfmProbability : 0,
@@ -1920,6 +1899,27 @@ sub _dstmMix {
                                     $log->info("  " . $_->artistName . " - " . $_->title) for @trackObjs;
                                 }
                                 $cb->($client, $tracks);
+                            }
+                            };
+                            if ($providerLocalSignals) {
+                                Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider_async(
+                                    \@trackObjs, $providerGuidance->{provider}, $providerGuidance->{resolved}, int(time()), {
+                                        trusted_context => Plugins::BlissMixerLab::GuidanceProviderAdapter::trusted_context_from_mix_request($jsonData),
+                                        host_capabilities_async => sub { _guidanceHostCapabilitiesAsync($port, $_[0]) },
+                                        native_config => sub { Plugins::BlissGuidance::Discovery::native_spi_config(@_) },
+                                        score_batch_async => sub {
+                                            my ($config, $request, $done) = @_;
+                                            _scoreGuidanceThroughMixerAsync($port, $config, $request,
+                                                $providerGuidance->{resolved}{effective}, $providerGuidance->{provider}, $done);
+                                        },
+                                    }, $complete_selection,
+                                );
+                            } else {
+                                my $signals = $localLibraryWeighting
+                                    ? Plugins::BlissMixerLab::LocalLibrarySignals::prepare(\@trackObjs,
+                                        $lastPlayedInfluence, $libraryAgeInfluence, undef, undef,
+                                        $lastPlayedHorizonDays, $libraryAgeHorizonDays) : undef;
+                                $complete_selection->($signals);
                             }
 
                             # Fire "what-if" comparison requests (debug only, adaptive weights only)
@@ -1978,38 +1978,33 @@ sub _dstmMix {
     }
 }
 
-sub _guidanceHostCapabilities {
-    my $port = shift;
-    return {} unless defined $port && $port =~ /^\d+$/ && $port > 0;
-    my $ua = LWP::UserAgent->new(timeout => 0.25);
-    my $response = $ua->get("http://localhost:$port/api/guidance/capabilities");
-    return {} unless $response->is_success;
-    my $capabilities = eval { from_json($response->decoded_content) };
-    return ref($capabilities) eq 'HASH' ? $capabilities : {};
+sub _guidanceHostCapabilitiesAsync {
+    my ($port, $cb) = @_;
+    return $cb->({}) unless defined $port && $port =~ /^\d+$/ && $port > 0;
+    Slim::Networking::SimpleAsyncHTTP->new(
+        sub { my $v = eval { from_json($_[0]->content) }; $cb->(ref($v) eq 'HASH' ? $v : {}) },
+        sub { $cb->({}) },
+        { timeout => 2 },
+    )->get("http://localhost:$port/api/guidance/capabilities");
 }
 
-sub _scoreGuidanceThroughMixer {
-    my ($port, $config, $request, $policy, $provider) = @_;
-    return { valid => 0, signals => [], diagnostic => 'native mixer port is unavailable' }
+sub _scoreGuidanceThroughMixerAsync {
+    my ($port, $config, $request, $policy, $provider, $cb) = @_;
+    return $cb->({valid=>0, signals=>[], diagnostic=>'native mixer port is unavailable'})
         unless defined $port && $port =~ /^\d+$/ && $port > 0;
-    $config = {} unless ref($config) eq 'HASH';
-    $request = {} unless ref($request) eq 'HASH';
-    $policy = {} unless ref($policy) eq 'HASH';
     my $payload = _guidanceHostPayload($config, $request, $policy);
-    my $deadline_seconds = ($payload->{deadline_ms} / 1000) + 1;
-    my $ua = LWP::UserAgent->new(timeout => $deadline_seconds);
-    my $response = $ua->post(
-        "http://localhost:$port/api/guidance/score",
-        'Content-Type' => 'application/json;charset=utf-8',
-        Content => to_json($payload),
-    );
-    return { valid => 0, signals => [], diagnostic => $response->status_line }
-        unless $response->is_success;
-    my $result = eval { from_json($response->decoded_content) };
-    return { valid => 0, signals => [], diagnostic => 'native mixer returned invalid guidance JSON' }
-        unless ref($result) eq 'HASH';
-    _dispatchGuidanceDiagnostics($provider, $result);
-    return $result;
+    my $timeout = ($payload->{deadline_ms} / 1000) + 1;
+    Slim::Networking::SimpleAsyncHTTP->new(
+        sub {
+            my $result = eval { from_json($_[0]->content) };
+            $result = {valid=>0, signals=>[], diagnostic=>'native mixer returned invalid guidance JSON'}
+                unless ref($result) eq 'HASH';
+            _dispatchGuidanceDiagnostics($provider, $result);
+            $cb->($result);
+        },
+        sub { $cb->({valid=>0, signals=>[], diagnostic=>$_[1] || 'native guidance request failed'}) },
+        {timeout=>$timeout},
+    )->post("http://localhost:$port/api/guidance/score", 'Content-Type'=>'application/json;charset=utf-8', to_json($payload));
 }
 
 sub _dispatchGuidanceDiagnostics {
@@ -2082,21 +2077,21 @@ sub _selectViaNativeLastFm {
         $trackGuidance, $finalCount,
     ));
 
-    my $evidence = Plugins::BlissMixerLab::GuidanceProviderAdapter::lastfm_evidence_from_provider(
+    Plugins::BlissMixerLab::GuidanceProviderAdapter::lastfm_evidence_from_provider_async(
         $seeds, $trackObjs, $context->{provider}, $context->{resolved},
         {
             trusted_context => {},
             native_config => sub {
                 return Plugins::BlissGuidance::Discovery::native_spi_config(@_);
             },
-            score_batch => sub {
-                return _scoreGuidanceThroughMixer(
-                    $mixerPort, @_, $context->{resolved}{effective},
-                    $context->{provider},
-                );
+            score_batch_async => sub {
+                my ($config, $request, $done) = @_;
+                _scoreGuidanceThroughMixerAsync($mixerPort, $config, $request,
+                    $context->{resolved}{effective}, $context->{provider}, $done);
             },
         },
-    );
+    sub {
+    my $evidence = shift;
 
     my %byUrl = map { $_->url => $_ } @$trackObjs;
     my %lastfmArtists;
@@ -2156,6 +2151,7 @@ sub _selectViaNativeLastFm {
         $providerSignals,
     );
     $cb->($weightedUrls);
+    });
 }
 
 sub _lastfmTrackNameKey {

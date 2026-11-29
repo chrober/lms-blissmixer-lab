@@ -411,4 +411,82 @@ is($lastfm_evidence->{artist_candidates}{'file:///library/candidate.flac'}, 0.8,
 is($lastfm_evidence->{track_candidates}{'file:///library/candidate.flac'}, 0.6,
     'direct Last.fm track evidence remains candidate-specific');
 
+{
+    my ($pending, $completed, $profile, $artifact_path);
+    my $tracks = [TestTrack->new('file:///library/a.flac', 'a1')];
+    Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider_async(
+        $tracks, {provider_id=>'fixture'},
+        {valid=>1,enabled=>1,effective=>{playcount_influence=>-80}}, 1000,
+        {host_capabilities_async => sub { $_[0]->({bounded_signal_families_v1=>1}) },
+         native_config => sub { $artifact_path=$_[2]{candidate_identity_artifact}{path}; return {id=>'fixture'} },
+         score_batch_async => sub { $pending=$_[2] }},
+        sub { $completed++; $profile=shift },
+    );
+    ok(!$completed && ref($pending) eq 'CODE', 'asynchronous scoring returns before provider completes');
+    ok(-f $artifact_path, 'candidate artifact remains available during asynchronous scoring');
+    $pending->({valid=>1,signals=>[{candidate_id=>'file:///library/a.flac',channel=>'playcount',score=>-0.5,observation=>{playcount=>3}}]});
+    is($completed, 1, 'asynchronous provider completes exactly once');
+    is($profile->{by_url}{'file:///library/a.flac'}{playcount}, 3, 'asynchronous scoring preserves provider data');
+    ok(!-e $artifact_path, 'temporary candidate artifact is removed once scoring completes');
+    $pending->({valid=>0});
+    is($completed, 1, 'duplicate provider callbacks do not complete twice');
+}
+
+{
+    my ($pending, $result);
+    Plugins::BlissMixerLab::GuidanceProviderAdapter::lastfm_evidence_from_provider_async(
+        [], [TestTrack->new('file:///library/a.flac', 'a1')], {provider_id=>'fixture'},
+        {valid=>1,enabled=>1,effective=>{}}, {
+            native_config=>sub { return {id=>'fixture'} },
+            score_batch_async=>sub { $pending=$_[2] },
+        }, sub { $result=shift },
+    );
+    ok(!$result && $pending, 'Last.fm scoring is deferred');
+    $pending->({valid=>1,signals=>[{candidate_id=>'file:///library/a.flac',channel=>'lastfm_artist',score=>0.75}]});
+    is($result->{artist_candidates}{'file:///library/a.flac'}, 0.75, 'asynchronous Last.fm evidence preserves artist support');
+}
+
+{
+    my ($pending, $result, $current) = (undef, undef, 1);
+    Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider_async(
+        [TestTrack->new('file:///library/a.flac','a1')], {provider_id=>'fixture'},
+        {valid=>1,enabled=>1,effective=>{playcount_influence=>-80}}, 1000,
+        {native_config=>sub { $_[2]{register_freshness_lease_v1}->({guard=>bless({},'TestGuard'), is_current=>sub {$current}}); return {id=>'fixture'} },
+         score_batch_async=>sub {$pending=$_[2]}}, sub {$result=shift},
+    );
+    $current=0;
+    $pending->({valid=>1,signals=>[{candidate_id=>'file:///library/a.flac',channel=>'playcount',score=>-0.5,observation=>{playcount=>3}}]});
+    ok(!$result->{active}, 'asynchronous scoring rejects a stale source lease');
+}
+{
+    my ($pending, $result, $calls) = (undef, undef, 0);
+    Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider_async(
+        [TestTrack->new('file:///library/a.flac','a1')], {provider_id=>'fixture'},
+        {valid=>1,enabled=>1,effective=>{playcount_influence=>-80}}, 1000,
+        {native_config=>sub { $_[2]{register_freshness_lease_v1}->({guard=>bless({},'TestGuard'),is_current=>sub {1}}) unless $_[2]{disable_exact_credit_index_v1}; return {id=>'fixture'} },
+         score_batch_async=>sub { $calls++; $pending=$_[2] }}, sub {$result=shift},
+    );
+    my $first=$pending;
+    $first->({valid=>0});
+    is($calls,2,'failed indexed request starts asynchronous fallback once');
+    $first->({valid=>0});
+    is($calls,2,'duplicate failure does not start another fallback');
+    $pending->({valid=>1,signals=>[{candidate_id=>'file:///library/a.flac',channel=>'playcount',score=>-0.5,observation=>{playcount=>3}}]});
+    is($result->{by_url}{'file:///library/a.flac'}{playcount},3,'fallback retains track guidance');
+}
+
+{
+    my ($stamp,$library) = (123.25,'jazz');
+    my $matches = sub { Plugins::BlissMixerLab::GuidanceProviderAdapter::mix_context_is_current(
+        123.25, 'jazz', sub {$stamp}, sub {$library}) };
+    ok($matches->(), 'matching queue revision and library remain current');
+    $stamp=124;
+    ok(!$matches->(), 'queue changes invalidate deferred selection');
+    $stamp=123.25; $library='christmas';
+    ok(!$matches->(), 'library changes invalidate deferred selection');
+    $library='jazz';
+    ok(!Plugins::BlissMixerLab::GuidanceProviderAdapter::mix_context_is_current(
+        123.25, 'jazz', sub {die 'disconnected'}, sub {$library}), 'failed context lookup is treated as stale');
+}
+
 done_testing();

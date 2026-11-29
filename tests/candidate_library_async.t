@@ -64,6 +64,12 @@ my ($snapshot, $error, $called);
 my $started = eval { Plugins::BlissMixerLab::CandidateLibrarySnapshot::prepare_async(undef, 'jazz', $bliss, sub { ($snapshot, $error) = @_; $called++ }); 1 };
 ok($started, 'restricted library preparation can start asynchronously');
 ok(!$called, 'preparation does not synchronously call the completion callback');
+like(join("\n", @Slim::Utils::Log::debug), qr/shared inventory: preparing scope=jazz/,
+    'debug output marks the beginning of inventory preparation');
+like(join("\n", @Slim::Utils::Log::debug), qr/shared inventory: starting worker scope=jazz prepare=\d+\.\d{3}s/,
+    'debug output distinguishes preparation from worker startup');
+like(join("\n", @Slim::Utils::Log::debug), qr/shared inventory: worker started scope=jazz launch=\d+\.\d{3}s/,
+    'debug output reports worker launch time');
 my $deadline = time + 30;
 while (!$called && time < $deadline && @Slim::Utils::Timers::pending) {
     my $callback = shift @Slim::Utils::Timers::pending;

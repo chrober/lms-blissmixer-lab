@@ -14,6 +14,15 @@ use Plugins::BlissMixerLab::RepeatIdentitySnapshot;
 
 my (%foreground_jobs, $next_foreground_job, $fast_snapshot);
 
+sub _log_inventory_debug {
+    my ($message) = @_;
+    eval {
+        require Slim::Utils::Log;
+        my $log = Slim::Utils::Log::logger('plugin.blissmixerlab');
+        $log->debug($message) if $log->is_debug;
+    };
+}
+
 sub _log_shared_inventory {
     my ($id, $state, $key) = @_;
     eval {
@@ -166,6 +175,8 @@ sub prepare_async {
     $retry_count ||= 0;
     die 'Candidate snapshot callback is required' unless ref($callback) eq 'CODE';
     unless (defined($id) && length($id)) { $callback->(undef, undef); return 1 }
+    my $prepare_started = Time::HiRes::time();
+    _log_inventory_debug("shared inventory: preparing scope=$id");
     if (defined($client) && (eval { resolve_library_id($client) } || '') ne $id) {
         $callback->(undef, 'Player library changed while preparing candidates');
         return 1;
@@ -196,8 +207,11 @@ sub prepare_async {
     my $scan_snapshot = Slim::Music::Import->stillScanning ? 1 : 0;
     my ($observer, $initial);
     unless ($scan_snapshot) {
+        my $validation_started = Time::HiRes::time();
+        _log_inventory_debug("shared inventory: validating sources scope=$id");
         $observer = Plugins::BlissLibrary::SourceIdentity::begin_session([$lms_path, $bliss_path]);
         $initial = _source_state($lms_path, $bliss_path, $roots);
+        _log_inventory_debug(sprintf('shared inventory: sources validated scope=%s elapsed=%.3fs', $id, Time::HiRes::time() - $validation_started));
     }
     my $memo_key = Plugins::BlissLibrary::JsonCodec::canonical()->encode({
         library => "$id", lyrion => $lms_path, bliss => $bliss_path, roots => $roots,
@@ -212,6 +226,8 @@ sub prepare_async {
     make_path($cache_dir) unless -d $cache_dir;
     my $script = File::Spec->catfile($bundle, 'bin', 'build-inventory.pl');
     local $ENV{BLISS_LYRION_ROOT} = $ENV{BLISS_LYRION_ROOT} || $FindBin::Bin;
+    _log_inventory_debug(sprintf('shared inventory: starting worker scope=%s prepare=%.3fs', $id, Time::HiRes::time() - $prepare_started));
+    my $launch_started = Time::HiRes::time();
     my $job = Plugins::BlissLibrary::MixerClient->start(
         work_dir => $cache_dir, command => [$^X, $script],
         request => {schema => 'bliss-library-worker-request-v1', lyrion_path => $lms_path, bliss_path => $bliss_path,
@@ -235,6 +251,7 @@ sub prepare_async {
             return _source_state($lms_path, $bliss_path, $current_roots) eq $initial;
         },
     );
+    _log_inventory_debug(sprintf('shared inventory: worker started scope=%s launch=%.3fs', $id, Time::HiRes::time() - $launch_started));
     my $token = ++$next_foreground_job;
     my $entry = {cancel => sub { $job->cancel }};
     my $notified = 0;

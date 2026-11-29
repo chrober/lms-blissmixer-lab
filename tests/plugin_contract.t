@@ -1463,4 +1463,39 @@ is(
 );
 ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
 
+{
+    package TestGuidanceAsyncHttp;
+    sub post { $_[0]{url}=$_[1]; $_[0]{posted}=1 }
+    sub get { $_[0]{url}=$_[1]; $_[0]{requested}=1 }
+    sub content { $_[0]{content} }
+}
+{
+    no warnings 'redefine';
+    my ($http, $result);
+    local *Slim::Networking::SimpleAsyncHTTP::new = sub {
+        $http=bless {ok=>$_[1], error=>$_[2], options=>$_[3]}, 'TestGuidanceAsyncHttp';
+        return $http;
+    };
+    local *Plugins::BlissMixerLab::Plugin::_dispatchGuidanceDiagnostics = sub {};
+    Plugins::BlissMixerLab::Plugin::_guidanceHostCapabilitiesAsync(12001, sub {$result=shift});
+    ok($http->{requested} && !$result, 'capabilities are requested asynchronously');
+    cmp_ok($http->{options}{timeout}, '>=', 2, 'capabilities tolerate transient mixer load');
+    $http->{content}='{"bounded_signal_families_v1":true}';
+    $http->{ok}->($http);
+    ok($result->{bounded_signal_families_v1}, 'capability reply is propagated');
+    $result=undef;
+    Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync(12001,
+        {id=>'fixture',program=>'/fixture'}, {deadline_ms=>500}, {}, {}, sub {$result=shift});
+    ok($http->{posted} && !$result, 'native guidance HTTP posts without waiting for the response');
+    is($http->{options}{timeout},1.5,'native guidance preserves HTTP timeout allowance');
+    $http->{content}='{"valid":true,"signals":[]}';
+    $http->{ok}->($http);
+    ok($result->{valid}, 'asynchronous HTTP decodes the native response');
+    $result=undef;
+    Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync(12001,
+        {id=>'fixture',program=>'/fixture'}, {deadline_ms=>500}, {}, {}, sub {$result=shift});
+    $http->{error}->($http,'timeout');
+    ok(!$result->{valid} && $result->{diagnostic} eq 'timeout', 'timeout yields neutral failure');
+}
+
 done_testing();

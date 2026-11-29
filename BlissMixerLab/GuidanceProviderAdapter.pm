@@ -4,9 +4,18 @@ use strict;
 use warnings;
 
 use Digest::SHA qw(sha256_hex);
-use File::Temp qw(tempdir);
+use File::Temp ();
 use File::Spec;
 use JSON::PP qw(encode_json decode_json);
+
+sub mix_context_is_current {
+    my ($stamp, $library, $read_stamp, $read_library) = @_;
+    return 0 unless defined($stamp) && ref($read_stamp) eq 'CODE' && ref($read_library) eq 'CODE';
+    my ($now, $current_library);
+    return 0 unless eval { $now=$read_stamp->(); $current_library=$read_library->(); 1 };
+    return 0 unless defined($now) && "$now" eq "$stamp";
+    return (defined($current_library) ? "$current_library" : '') eq (defined($library) ? "$library" : '');
+}
 
 sub trusted_context_from_mix_request {
     my ($payload) = @_;
@@ -51,35 +60,58 @@ sub write_candidate_identity_artifact {
 
 sub profile_from_provider {
     my ($tracks, $provider, $resolved_policy, $as_of, $operations) = @_;
+    $operations = {} unless ref($operations) eq 'HASH';
+    my $result;
+    profile_from_provider_async($tracks, $provider, $resolved_policy, $as_of, {
+        %$operations,
+        host_capabilities_async => sub {
+            my $cb = shift;
+            $cb->(ref($operations->{host_capabilities}) eq 'CODE' ? $operations->{host_capabilities}->() : {});
+        },
+        score_batch_async => sub {
+            my ($config, $request, $cb) = @_;
+            $cb->($operations->{score_batch}->($config, $request));
+        },
+    }, sub { $result = shift });
+    return $result;
+}
+
+sub profile_from_provider_async {
+    my ($tracks, $provider, $resolved_policy, $as_of, $operations, $callback) = @_;
     $tracks = [] unless ref($tracks) eq 'ARRAY';
     $resolved_policy = {} unless ref($resolved_policy) eq 'HASH';
     $operations = {} unless ref($operations) eq 'HASH';
-    my $effective = ref($resolved_policy->{effective}) eq 'HASH'
-        ? $resolved_policy->{effective} : {};
-    my $neutral = sub { return profile_from_signals($tracks, $effective, [], $as_of); };
-    return $neutral->()
-        unless $resolved_policy->{valid} && $resolved_policy->{enabled}
-            && ref($provider) eq 'HASH';
+    my $effective = ref($resolved_policy->{effective}) eq 'HASH' ? $resolved_policy->{effective} : {};
+    my $done = 0;
+    my $directory;
+    my $finish = sub {
+        return if $done++;
+        if (defined $directory) {
+            my $path = File::Spec->catfile($directory, 'eligible-candidate-identities.json');
+            unlink $path if -f $path;
+            rmdir $directory;
+        }
+        undef $directory;
+        $callback->(profile_from_native_result($tracks, $effective, $_[0], $as_of));
+    };
     my $native_config = $operations->{native_config};
-    my $score_batch = $operations->{score_batch};
-    return $neutral->()
-        unless ref($native_config) eq 'CODE' && ref($score_batch) eq 'CODE';
-
-    my $directory = tempdir(CLEANUP => 1);
-    my $artifact;
-    my $config;
-    my $result;
-    my $lease;
-    eval {
-        $artifact = write_candidate_identity_artifact($tracks, $directory);
-        my $capabilities = ref($operations->{host_capabilities}) eq 'CODE'
-            ? eval { $operations->{host_capabilities}->() } : {};
-        $capabilities = {} unless ref($capabilities) eq 'HASH';
-        my $trusted_context = ref($operations->{trusted_context}) eq 'HASH'
-            ? $operations->{trusted_context} : {};
-        $config = $native_config->($provider, $effective, {
-            %$trusted_context,
-            candidate_identity_artifact => $artifact,
+    my $score_batch = $operations->{score_batch_async};
+    unless ($resolved_policy->{valid} && $resolved_policy->{enabled} && ref($provider) eq 'HASH'
+        && ref($native_config) eq 'CODE' && ref($score_batch) eq 'CODE') {
+        $finish->(undef); return;
+    }
+    $directory = eval { File::Temp::tempdir(CLEANUP => 1) };
+    unless ($directory) { $finish->(undef); return }
+    my $artifact = eval { write_candidate_identity_artifact($tracks, $directory) };
+    unless ($artifact) { $finish->(undef); return }
+    my $capabilities_received = 0;
+    my $on_capabilities = sub {
+        return if $done || $capabilities_received++;
+        my $capabilities = ref($_[0]) eq 'HASH' ? $_[0] : {};
+        my $trusted_context = ref($operations->{trusted_context}) eq 'HASH' ? $operations->{trusted_context} : {};
+        my $lease;
+        my $context = {
+            %$trusted_context, candidate_identity_artifact => $artifact,
             as_of_unix_seconds => int($as_of),
             bounded_signal_families_v1 => $capabilities->{bounded_signal_families_v1} ? 1 : 0,
             realtime_budget_ms => 500,
@@ -87,48 +119,58 @@ sub profile_from_provider {
                 my ($candidate) = @_;
                 die 'invalid guidance freshness lease' if $lease || ref($candidate) ne 'HASH'
                     || !ref($candidate->{guard}) || ref($candidate->{is_current}) ne 'CODE';
-                $lease = $candidate;
-                return 1;
+                $lease = $candidate; return 1;
             },
-        });
-        die 'guidance sources changed before scoring' if $lease && !$lease->{is_current}->();
-        my @candidates = map {
-            my $candidate_id = eval { $_->url };
-            my $urlmd5 = eval { $_->urlmd5 };
-            defined($candidate_id) && length($candidate_id)
-                && defined($urlmd5) && $urlmd5 =~ /^[a-f0-9]+$/i
-                ? ({ candidate_id => "$candidate_id", lms_urlmd5 => "$urlmd5" }) : ()
-        } @$tracks;
-        my $request = {
-            job_id => 'blissmixerlab',
-            request_id => 'dstm-candidate-pool',
-            deadline_ms => 500,
-            context => {
-                scope => 'global',
-                left_anchor_id => undef,
-                right_anchor_id => undef,
-                context_track_ids => [],
-            },
-            candidates => \@candidates,
         };
-        $result = $score_batch->($config, $request);
-        die 'guidance sources changed during scoring' if $lease && !$lease->{is_current}->();
-        if ($lease && (ref($result) ne 'HASH' || !$result->{valid})) {
-            my $fallback_config = $native_config->($provider, $effective, {
-                %$trusted_context, candidate_identity_artifact => $artifact,
-                as_of_unix_seconds => int($as_of),
-                bounded_signal_families_v1 => $capabilities->{bounded_signal_families_v1} ? 1 : 0,
-                realtime_budget_ms => 500, disable_exact_credit_index_v1 => 1,
-            });
-            $result = $score_batch->($fallback_config, $request);
-        }
+        my $config = eval { $native_config->($provider, $effective, $context) };
+        unless ($config && (!$lease || eval { $lease->{is_current}->() })) { $finish->(undef); return }
+        my @candidates = map {
+            my $id = eval { $_->url }; my $hash = eval { $_->urlmd5 };
+            defined($id) && length($id) && defined($hash) && $hash =~ /^[a-f0-9]+$/i
+                ? ({candidate_id=>"$id", lms_urlmd5=>"$hash"}) : ()
+        } @$tracks;
+        my $request = {job_id=>'blissmixerlab', request_id=>'dstm-candidate-pool', deadline_ms=>500,
+            context=>{scope=>'global',left_anchor_id=>undef,right_anchor_id=>undef,context_track_ids=>[]}, candidates=>\@candidates};
+        my $score_received = 0;
+        my $on_score = sub {
+            return if $done || $score_received++;
+            my $result = shift;
+            unless (!$lease || eval { $lease->{is_current}->() }) { $finish->(undef); return }
+            if ($lease && (ref($result) ne 'HASH' || !$result->{valid})) {
+                my $fallback = eval { $native_config->($provider, $effective, {
+                    %$trusted_context, candidate_identity_artifact=>$artifact, as_of_unix_seconds=>int($as_of),
+                    bounded_signal_families_v1=>$capabilities->{bounded_signal_families_v1} ? 1 : 0,
+                    realtime_budget_ms=>500, disable_exact_credit_index_v1=>1,
+                }) };
+                unless ($fallback) { $finish->(undef); return }
+                eval { $score_batch->($fallback, $request, sub { $finish->($_[0]) }); 1 } or $finish->(undef);
+                return;
+            }
+            $finish->($result);
+        };
+        eval { $score_batch->($config, $request, $on_score); 1 } or $finish->(undef);
     };
-    undef $result if $@;
-    return profile_from_native_result($tracks, $effective, $result, $as_of);
+    if (ref($operations->{host_capabilities_async}) eq 'CODE') {
+        eval { $operations->{host_capabilities_async}->($on_capabilities); 1 } or $finish->(undef);
+    } else { $on_capabilities->({}) }
+    return;
 }
 
+
 sub lastfm_evidence_from_provider {
-    my ($seeds, $tracks, $provider, $resolved_policy, $operations) = @_;
+    my ($seeds, $tracks, $provider, $resolved, $operations) = @_;
+    my $result;
+    lastfm_evidence_from_provider_async($seeds, $tracks, $provider, $resolved, {
+        %$operations, score_batch_async => sub {
+            my ($config, $request, $cb) = @_;
+            $cb->($operations->{score_batch}->($config, $request));
+        },
+    }, sub { $result = shift });
+    return $result;
+}
+
+sub lastfm_evidence_from_provider_async {
+    my ($seeds, $tracks, $provider, $resolved_policy, $operations, $callback) = @_;
     $seeds = [] unless ref($seeds) eq 'ARRAY';
     $tracks = [] unless ref($tracks) eq 'ARRAY';
     $resolved_policy = {} unless ref($resolved_policy) eq 'HASH';
@@ -139,21 +181,21 @@ sub lastfm_evidence_from_provider {
         track_candidates => {},
         diagnostics => {},
     };
-    return $neutral
-        unless $resolved_policy->{valid} && $resolved_policy->{enabled}
-            && ref($provider) eq 'HASH';
+    unless ($resolved_policy->{valid} && $resolved_policy->{enabled} && ref($provider) eq 'HASH') {
+        $callback->($neutral); return;
+    }
     my $native_config = $operations->{native_config};
-    my $score_batch = $operations->{score_batch};
-    return $neutral
-        unless ref($native_config) eq 'CODE' && ref($score_batch) eq 'CODE';
+    my $score_batch = $operations->{score_batch_async};
+    unless (ref($native_config) eq 'CODE' && ref($score_batch) eq 'CODE') { $callback->($neutral); return }
 
-    my ($config, $result);
+    my $done = 0;
+    my $finish = sub { return if $done++; $callback->(_lastfm_evidence_from_result($_[0], $neutral)) };
     eval {
         my $effective = ref($resolved_policy->{effective}) eq 'HASH'
             ? $resolved_policy->{effective} : {};
         my $trusted_context = ref($operations->{trusted_context}) eq 'HASH'
             ? $operations->{trusted_context} : {};
-        $config = $native_config->($provider, $effective, $trusted_context);
+        my $config = $native_config->($provider, $effective, $trusted_context);
         my @anchors;
         my @context_ids;
         for my $index (0 .. $#$seeds) {
@@ -165,7 +207,7 @@ sub lastfm_evidence_from_provider {
         }
         my @candidates = grep { defined $_ }
             map { _candidate_for_track($_) } @$tracks;
-        $result = $score_batch->($config, {
+        $score_batch->($config, {
             job_id => 'blissmixerlab',
             request_id => 'dstm-candidate-pool',
             context => {
@@ -176,8 +218,14 @@ sub lastfm_evidence_from_provider {
             },
             anchors => \@anchors,
             candidates => \@candidates,
-        });
-    };
+        }, $finish);
+        1;
+    } or $finish->(undef);
+    return;
+}
+
+sub _lastfm_evidence_from_result {
+    my ($result, $neutral) = @_;
     return $neutral
         unless ref($result) eq 'HASH' && $result->{valid}
             && ref($result->{signals}) eq 'ARRAY';
