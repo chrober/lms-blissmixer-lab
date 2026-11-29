@@ -1860,6 +1860,7 @@ sub _dstmMix {
                                     $providerGuidance->{resolved},
                                     int(time()),
                                     {
+                                        trusted_context => Plugins::BlissMixerLab::GuidanceProviderAdapter::trusted_context_from_mix_request($jsonData),
                                         host_capabilities => sub {
                                             return _guidanceHostCapabilities($mixerPort);
                                         },

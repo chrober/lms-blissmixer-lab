@@ -30,6 +30,13 @@ use Test::More;
 use lib "$FindBin::Bin/..";
 require 'BlissMixerLab/GuidanceProviderAdapter.pm';
 
+is_deeply(Plugins::BlissMixerLab::GuidanceProviderAdapter::trusted_context_from_mix_request(
+    '{"artist_identity_snapshot":"/trusted/identities.sqlite"}'),
+    { track_identity_snapshot => '/trusted/identities.sqlite' },
+    'the provider receives the identity snapshot already prepared for the mix');
+is_deeply(Plugins::BlissMixerLab::GuidanceProviderAdapter::trusted_context_from_mix_request('{invalid'), {},
+    'a malformed mix request cannot supply a snapshot path');
+
 ok(Plugins::BlissMixerLab::GuidanceProviderAdapter::has_active_influence({ album_playcount_influence => -60 }),
     'aggregate-only settings still request a rerankable Bliss candidate pool');
 ok(!Plugins::BlissMixerLab::GuidanceProviderAdapter::has_active_influence({ album_playcount_influence => 0, last_played_horizon_days => 180 }),
@@ -191,6 +198,67 @@ is($provider_profile->{by_url}{'file:///library/b.flac'}{last_played}, 100,
     'provider last-played observations are retained for the selection log');
 is($provider_profile->{by_url}{'file:///library/b.flac'}{added}, 200,
     'provider library-age observations are retained for the selection log');
+
+{
+    my $current = 1;
+    my $scored = 0;
+    my $profile = Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider(
+        [TestTrack->new('file:///library/a.flac', 'a1')],
+        { provider_id => 'fixture' },
+        { valid => 1, enabled => 1, effective => { playcount_influence => -80 } },
+        1000,
+        {
+            native_config => sub {
+                my $context = $_[2];
+                $context->{register_freshness_lease_v1}->({
+                    guard => bless({}, 'TestGuard'), is_current => sub { $current },
+                });
+                return { id => 'fixture', program => '/trusted/provider' };
+            },
+            score_batch => sub {
+                $scored++;
+                $current = 0;
+                return { valid => 1, signals => [{ candidate_id => 'file:///library/a.flac',
+                    channel => 'playcount', score => -0.5, observation => { playcount => 3 } }] };
+            },
+        },
+    );
+    is($scored, 1, 'a current provider lease permits native scoring');
+    ok(!defined($profile->{by_url}{'file:///library/a.flac'}{playcount}),
+        'provider signals are discarded if the guarded sources change during scoring');
+}
+{
+    my $scored = 0;
+    my $profile = Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider(
+        [TestTrack->new('file:///library/a.flac', 'a1')],
+        { provider_id => 'fixture' },
+        { valid => 1, enabled => 1, effective => { playcount_influence => -80 } }, 1000,
+        { native_config => sub {
+            $_[2]{register_freshness_lease_v1}->({ guard => bless({}, 'TestGuard'), is_current => sub { 0 } });
+            return { id => 'fixture', program => '/trusted/provider' };
+          }, score_batch => sub { $scored++; return { valid => 1, signals => [] } } },
+    );
+    is($scored, 0, 'stale provider sources prevent native scoring');
+    ok(!$profile->{active}, 'stale provider sources leave guidance neutral');
+}
+{
+    my ($calls, $retried_without_index) = (0, 0);
+    my $profile = Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider(
+        [TestTrack->new('file:///library/a.flac', 'a1')], {provider_id=>'fixture'},
+        {valid=>1,enabled=>1,effective=>{playcount_influence=>-80}}, 1000,
+        { native_config => sub {
+            my $context = $_[2];
+            if ($context->{disable_exact_credit_index_v1}) { $retried_without_index = 1 }
+            else { $context->{register_freshness_lease_v1}->({guard=>bless({},'TestGuard'),is_current=>sub {1}}) }
+            return {id=>'fixture',program=>'/trusted/provider'};
+          }, score_batch => sub {
+            return {valid=>0,signals=>[]} if ++$calls == 1;
+            return {valid=>1,signals=>[{candidate_id=>'file:///library/a.flac',channel=>'playcount',score=>-0.5,observation=>{playcount=>3}}]};
+          } },
+    );
+    ok($retried_without_index, 'a failed indexed session retries without the expensive index');
+    is($profile->{by_url}{'file:///library/a.flac'}{playcount}, 3, 'the retry preserves independent track guidance');
+}
 
 my $native_host_profile = Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_native_result(
     [

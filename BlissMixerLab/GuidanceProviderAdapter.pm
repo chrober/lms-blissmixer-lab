@@ -6,7 +6,16 @@ use warnings;
 use Digest::SHA qw(sha256_hex);
 use File::Temp qw(tempdir);
 use File::Spec;
-use JSON::PP qw(encode_json);
+use JSON::PP qw(encode_json decode_json);
+
+sub trusted_context_from_mix_request {
+    my ($payload) = @_;
+    my $request = eval { decode_json($payload) };
+    return {} unless ref($request) eq 'HASH';
+    my $path = $request->{artist_identity_snapshot};
+    return {} unless defined($path) && !ref($path) && length($path);
+    return { track_identity_snapshot => $path };
+}
 
 sub write_candidate_identity_artifact {
     my ($tracks, $directory) = @_;
@@ -60,6 +69,7 @@ sub profile_from_provider {
     my $artifact;
     my $config;
     my $result;
+    my $lease;
     eval {
         $artifact = write_candidate_identity_artifact($tracks, $directory);
         my $capabilities = ref($operations->{host_capabilities}) eq 'CODE'
@@ -73,7 +83,15 @@ sub profile_from_provider {
             as_of_unix_seconds => int($as_of),
             bounded_signal_families_v1 => $capabilities->{bounded_signal_families_v1} ? 1 : 0,
             realtime_budget_ms => 500,
+            register_freshness_lease_v1 => sub {
+                my ($candidate) = @_;
+                die 'invalid guidance freshness lease' if $lease || ref($candidate) ne 'HASH'
+                    || !ref($candidate->{guard}) || ref($candidate->{is_current}) ne 'CODE';
+                $lease = $candidate;
+                return 1;
+            },
         });
+        die 'guidance sources changed before scoring' if $lease && !$lease->{is_current}->();
         my @candidates = map {
             my $candidate_id = eval { $_->url };
             my $urlmd5 = eval { $_->urlmd5 };
@@ -81,7 +99,7 @@ sub profile_from_provider {
                 && defined($urlmd5) && $urlmd5 =~ /^[a-f0-9]+$/i
                 ? ({ candidate_id => "$candidate_id", lms_urlmd5 => "$urlmd5" }) : ()
         } @$tracks;
-        $result = $score_batch->($config, {
+        my $request = {
             job_id => 'blissmixerlab',
             request_id => 'dstm-candidate-pool',
             deadline_ms => 500,
@@ -92,8 +110,20 @@ sub profile_from_provider {
                 context_track_ids => [],
             },
             candidates => \@candidates,
-        });
+        };
+        $result = $score_batch->($config, $request);
+        die 'guidance sources changed during scoring' if $lease && !$lease->{is_current}->();
+        if ($lease && (ref($result) ne 'HASH' || !$result->{valid})) {
+            my $fallback_config = $native_config->($provider, $effective, {
+                %$trusted_context, candidate_identity_artifact => $artifact,
+                as_of_unix_seconds => int($as_of),
+                bounded_signal_families_v1 => $capabilities->{bounded_signal_families_v1} ? 1 : 0,
+                realtime_budget_ms => 500, disable_exact_credit_index_v1 => 1,
+            });
+            $result = $score_batch->($fallback_config, $request);
+        }
     };
+    undef $result if $@;
     return profile_from_native_result($tracks, $effective, $result, $as_of);
 }
 
