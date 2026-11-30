@@ -328,6 +328,18 @@ BEGIN {
 use lib "$FindBin::Bin/..";
 require Plugins::BlissMixerLab::Plugin;
 
+{
+    my $format = Plugins::BlissMixerLab::Plugin->can('_candidateTimingLogMessage');
+    ok($format, 'candidate snapshot stage timings have a separate debug message');
+    if ($format) {
+        is($format->('{"snapshot_read_ms":12,"resolve_ids_ms":34}'),
+            'Candidate library timing: snapshot read and parse=12ms, resolve track IDs=34ms',
+            'reports both snapshot stages without altering the existing response message');
+        ok(!defined $format->('not json'), 'ignores malformed timing headers');
+        ok(!defined $format->('{"snapshot_read_ms":12}'), 'ignores incomplete timing headers');
+    }
+}
+
 is_deeply(
     [Plugins::BlissMixerLab::Plugin::_linuxBinaryDirectories('aarch64-linux-gnu')],
     ['aarch64-linux'],

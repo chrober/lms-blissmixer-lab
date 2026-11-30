@@ -1487,6 +1487,18 @@ sub similarTracksByArtistHandler {
     return _trackSimilarityHandler(1, @_);
 }
 
+sub _candidateTimingLogMessage {
+    my ($raw) = @_;
+    return unless defined $raw && length $raw;
+    my $timing = eval { from_json($raw) };
+    return unless ref($timing) eq 'HASH';
+    for my $field (qw(snapshot_read_ms resolve_ids_ms)) {
+        return unless defined $timing->{$field} && !ref($timing->{$field}) && $timing->{$field} =~ /\A[0-9]+\z/;
+    }
+    return sprintf('Candidate library timing: snapshot read and parse=%sms, resolve track IDs=%sms',
+        $timing->{snapshot_read_ms}, $timing->{resolve_ids_ms});
+}
+
 sub _newDstmHttpRequest {
     my ($success, $failure, $restricted) = @_;
     return Slim::Networking::SimpleAsyncHTTP->new(
@@ -1734,6 +1746,10 @@ sub _dstmMix {
                         return;
                     }
                     main::DEBUGLOG && $log->debug("Received API response: " . ($response->headers->header('X-Bliss-Debug') || $response->content));
+                    if (main::DEBUGLOG) {
+                        my $timing = _candidateTimingLogMessage($response->headers->header('X-Bliss-Candidate-Timing'));
+                        $log->debug($timing) if defined $timing;
+                    }
 
                     # Analyse and log dynamic weights debug info if returned by bliss-mixer
                     if (main::INFOLOG) {
