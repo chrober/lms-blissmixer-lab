@@ -31,8 +31,8 @@ sub capture_source_verified {
         die 'Library existence check is required' unless ref($args{library_exists}) eq 'CODE';
         die 'Selected library is unavailable' unless $args{library_exists}->($scope->{id});
     }
-    my $lyrion = Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{lyrion_path});
-    my $bliss = Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{bliss_path});
+    my $lyrion = Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{lyrion_path}, 'lyrion');
+    my $bliss = Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{bliss_path}, 'bliss');
     my $lms = _open_readonly($args{lyrion_path});
     my $membership = eval {
         $lms->begin_work;
@@ -54,8 +54,8 @@ sub capture_source_verified {
     $lms->disconnect;
     die $error if $error;
     die 'Database changed during source capture'
-        unless $lyrion eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{lyrion_path})
-            && $bliss eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{bliss_path});
+        unless $lyrion eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{lyrion_path}, 'lyrion')
+            && $bliss eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{bliss_path}, 'bliss');
     my %source = (%{$args{source}}, lyrion_database => $lyrion, bliss_database => $bliss,
         membership => $membership);
     return Plugins::BlissLibrary::CandidateInventory::_source(\%source);
@@ -64,13 +64,13 @@ sub capture_source_verified {
 sub build_verified {
     my %args = @_;
     die 'Source identity is required' unless ref($args{source}) eq 'HASH';
-    my $lyrion = Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{lyrion_path});
-    my $bliss = Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{bliss_path});
+    my $lyrion = Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{lyrion_path}, 'lyrion');
+    my $bliss = Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{bliss_path}, 'bliss');
     $args{source} = {%{$args{source}}, lyrion_database => $lyrion, bliss_database => $bliss};
     my $inventory = build(%args);
     die 'Database changed during verified inventory build'
-        unless $lyrion eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{lyrion_path})
-            && $bliss eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{bliss_path});
+        unless $lyrion eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{lyrion_path}, 'lyrion')
+            && $bliss eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{bliss_path}, 'bliss');
     return $inventory;
 }
 

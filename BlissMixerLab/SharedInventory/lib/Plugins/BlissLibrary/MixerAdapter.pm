@@ -20,7 +20,7 @@ sub native_artifact {
     return {state => 'busy'} unless $lock;
     my $expected = $args{source}->{bliss_database};
     die 'Bliss database changed before native artifact publication' unless
-        $expected eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{bliss_path});
+        $expected eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{bliss_path}, 'bliss');
     my $bytes = Plugins::BlissLibrary::JsonCodec::canonical()->encode($cached->{files});
     my $digest = sha256_hex($bytes);
     my $path = File::Spec->catfile($args{dir}, "mixer-files-$digest.json");
@@ -42,7 +42,7 @@ sub native_artifact {
         }
     }
     die 'Bliss database changed during native artifact publication' unless
-        $expected eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{bliss_path});
+        $expected eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{bliss_path}, 'bliss');
     $lock->release;
     return {state => $cached->{state}, path => $path, sha256 => $digest};
 }
@@ -59,7 +59,7 @@ sub cached_files {
     return {state => 'busy'} unless $lock;
     my $expected = $args{source}->{bliss_database};
     die 'Bliss database changed before conversion' unless
-        $expected eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{bliss_path});
+        $expected eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{bliss_path}, 'bliss');
     my $path = File::Spec->catfile($dir, 'mixer-paths-' . $inventory->{sha256} . '.json');
     my ($files, $state);
     if (-e $path) {
@@ -103,7 +103,7 @@ sub cached_files {
         $state = 'built';
     }
     die 'Bliss database changed during conversion' unless
-        $expected eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($args{bliss_path});
+        $expected eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($args{bliss_path}, 'bliss');
     $lock->release;
     return {state => $state, files => $files, path => $path};
 }
@@ -117,7 +117,7 @@ sub files {
     my $path = $args{bliss_path};
     my $expected = $args{source}->{bliss_database};
     die 'Bliss database changed before conversion' unless
-        $expected eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($path);
+        $expected eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($path, 'bliss');
     my $dbh = Plugins::BlissLibrary::Builder::_open_readonly($path);
     my $files = eval {
         $dbh->begin_work;
@@ -147,7 +147,7 @@ sub files {
     $dbh->disconnect;
     die $error if $error;
     die 'Bliss database changed during conversion' unless
-        $expected eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($path);
+        $expected eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($path, 'bliss');
     return $files;
 }
 1;

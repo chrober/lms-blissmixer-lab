@@ -121,8 +121,8 @@ if (exists($request->{cache_dir}) || exists($request->{expected_source})) {
         fresh => sub {
             return 0 unless ($source->{scan_generation} || '') eq "$request->{scan_generation}"
                 && ($source->{media_roots} || '') eq $root_identity;
-            return ($source->{lyrion_database} || '') eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($request->{lyrion_path})
-                && ($source->{bliss_database} || '') eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($request->{bliss_path});
+            return ($source->{lyrion_database} || '') eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($request->{lyrion_path}, 'lyrion')
+                && ($source->{bliss_database} || '') eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($request->{bliss_path}, 'bliss');
         },
     );
     if ($result->{state} eq 'busy') { print STDERR "cache=busy\n"; exit 75 }

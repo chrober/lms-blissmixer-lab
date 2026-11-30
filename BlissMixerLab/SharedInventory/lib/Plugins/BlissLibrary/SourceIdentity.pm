@@ -3,6 +3,7 @@ use strict;
 use warnings;
 use Digest::SHA qw(sha256_hex);
 use JSON::PP ();
+use Plugins::BlissLibrary::JsonCodec;
 our $session;
 
 sub _metadata {
@@ -86,6 +87,37 @@ sub _file_state {
 sub _pass {
     my ($path) = @_;
     return {main => _file_state($path, 0), wal => _file_state($path . '-wal', 1)};
+}
+
+# Candidate inventories depend on these columns, not on playback statistics,
+# artwork, acoustic feature vectors or SQLite's physical page layout. Use a
+# domain-separated, length-framed row stream so values cannot collide.
+sub candidate_fingerprint {
+    my ($path, $kind) = @_;
+    die 'Candidate source kind is invalid' unless defined($kind) && ($kind eq 'lyrion' || $kind eq 'bliss');
+    my $owned = !$session || !$session->{$path};
+    my $observer = $owned ? begin_session([$path]) : $session;
+    local $session = $observer;
+    my $entry = _check_session($path);
+    return $entry->{candidate_fingerprint}->{$kind} if defined $entry->{candidate_fingerprint}->{$kind};
+    my $query = $kind eq 'lyrion'
+        ? 'SELECT id, url, tracknum FROM tracks WHERE remote = 0 AND audio = 1 ORDER BY id'
+        : 'SELECT rowid, File, Ignore IS NOT 1 FROM TracksV2 ORDER BY rowid';
+    my $dbh = $entry->{dbh};
+    my $sha = Digest::SHA->new(256);
+    $sha->add("bliss-candidate-source-v1:$kind\n");
+    my $json = Plugins::BlissLibrary::JsonCodec::canonical();
+    my $sth = $dbh->prepare($query);
+    $sth->execute;
+    while (my $row = $sth->fetchrow_arrayref) {
+        my $bytes = $json->encode($row);
+        $sha->add(length($bytes) . ':' . $bytes);
+    }
+    $sth->finish;
+    _check_session($path);
+    my $fingerprint = $sha->hexdigest;
+    $entry->{candidate_fingerprint}->{$kind} = $fingerprint;
+    return $fingerprint;
 }
 
 sub database_fingerprint {

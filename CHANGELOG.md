@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.5
+
+- Use prepared exact-credit listening-history indexes for real-time guidance
+  without blocking Lyrion; preserve independent signals when an index is unavailable.
+- Reuse shared candidate inventories across unrelated listening-history updates.
+
 ## 0.11.4
 
 - Clarify and regroup the learned matrix, track selection and Material library settings.
