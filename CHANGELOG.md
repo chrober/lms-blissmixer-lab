@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.6
+
+- Speed up virtual-library candidate snapshot loading in the native mixer.
+- Add separate debug timings for snapshot reading and track-ID resolution.
+
 ## 0.11.5
 
 - Use prepared exact-credit listening-history indexes for real-time guidance
