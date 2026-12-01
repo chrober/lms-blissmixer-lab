@@ -1509,7 +1509,28 @@ sub _newDstmHttpRequest {
 sub _mixerFailureForSnapshot {
     my ($client, $callback, $num_spot, $snapshot) = @_;
     return $callback->($client, []) if $snapshot;
+    return _guardedMixFailed($client, $callback, $num_spot);
+}
+
+sub _libraryBlocksFallback {
+    my ($client, $callback) = @_;
+    require Slim::Music::VirtualLibraries;
+    return 0 unless Slim::Music::VirtualLibraries->getLibraryIdForClient($client);
+    $log->warn('Cannot fall back to another mixer while a virtual library is active');
+    $callback->($client, []);
+    return 1;
+}
+
+sub _guardedMixFailed {
+    my ($client, $callback, $num_spot) = @_;
+    return if _libraryBlocksFallback($client, $callback);
     return _mixFailed($client, $callback, $num_spot);
+}
+
+sub _guardedMixerNotAvailable {
+    my ($client, $callback) = @_;
+    return if _libraryBlocksFallback($client, $callback);
+    return _mixerNotAvailable($client, $callback);
 }
 
 sub _prepareCandidateLibraryForMix {
@@ -1549,7 +1570,7 @@ sub _dstmMix {
         }
 
         $lastMixerStart = 0;
-        _mixerNotAvailable($client, $cb);
+        _guardedMixerNotAvailable($client, $cb);
         return;
     }
 
@@ -1970,7 +1991,7 @@ sub _dstmMix {
                                 _fireComparisonQueue(\@compQueue) if @compQueue;
                             }
                         } else {
-                            ($candidate_snapshot || $no_random_fallback) ? $cb->($client, [], $count == 0 ? 'no_candidates' : undef) : _mixFailed($client, $cb, $numSpot);
+                            ($candidate_snapshot || $no_random_fallback) ? $cb->($client, [], $count == 0 ? 'no_candidates' : undef) : _guardedMixFailed($client, $cb, $numSpot);
                         }
                     }
                 },
@@ -1984,7 +2005,7 @@ sub _dstmMix {
             )->post($url, 'Content-Type' => 'application/json;charset=utf-8', $jsonData);
             });
         } else {
-            _mixFailed($client, $cb, $numSpot);
+            _guardedMixFailed($client, $cb, $numSpot);
         }
     } else {
         # Complete the DSTM request even when no queue entry can seed a mix.
@@ -2824,13 +2845,6 @@ sub title {
 
 sub _mixFailed {
     my ($client, $cb, $numSpot) = @_;
-
-    require Slim::Music::VirtualLibraries;
-    if (Slim::Music::VirtualLibraries->getLibraryIdForClient($client)) {
-        $log->warn('Cannot fall back to another mixer while a virtual library is active');
-        $cb->($client, []);
-        return;
-    }
 
     if ($numSpot > 0 && exists $INC{'Plugins/Spotty/DontStopTheMusic.pm'}) {
         main::DEBUGLOG && $log->debug("Call through to Spotty");

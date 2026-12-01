@@ -401,6 +401,25 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
     }
 }
 {
+    no warnings qw(redefine once);
+    my $library = 'christmas';
+    my ($unavailable, @results) = (0);
+    my $client = TestDstmClient->new;
+    local $INC{'Slim/Music/VirtualLibraries.pm'} = __FILE__;
+    local *Slim::Music::VirtualLibraries::getLibraryIdForClient = sub { $library };
+    local *Plugins::BlissMixerLab::Plugin::_refreshMixerDatabase = sub {};
+    local *Plugins::BlissMixerLab::Plugin::_weightParam = sub { '' };
+    local *Plugins::BlissMixerLab::Plugin::_stopMixer = sub {};
+    local *Plugins::BlissMixerLab::Plugin::_mixerNotAvailable = sub { $unavailable++ };
+    my $cb = sub { push @results, [@_] };
+    Plugins::BlissMixerLab::Plugin::_dstmMix($client, $cb, 0, 100000);
+    is($unavailable, 0, 'DSTM blocks unavailable-mixer fallback with a virtual library');
+    is_deeply($results[-1], [$client, []], 'DSTM completes the restricted unavailable-mixer request');
+    $library = '';
+    Plugins::BlissMixerLab::Plugin::_dstmMix($client, $cb, 0, 100000);
+    is($unavailable, 1, 'DSTM retains unavailable-mixer fallback without a virtual library');
+}
+{
     no warnings 'redefine';
     my $handler = $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1];
     my $result;
@@ -736,11 +755,49 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
 
 {
     no warnings 'redefine';
+    my $guarded_failure = Plugins::BlissMixerLab::Plugin->can('_guardedMixFailed');
+    my $guarded_unavailable = Plugins::BlissMixerLab::Plugin->can('_guardedMixerNotAvailable');
+    ok($guarded_failure, 'Lab routes fallback failures through a virtual-library guard');
+    ok($guarded_unavailable, 'Lab guards the mixer-unavailable fallback without modifying its upstream mirror');
+    SKIP: {
+        skip 'guarded fallback wrappers are not implemented', 9 unless $guarded_failure && $guarded_unavailable;
+        my $library = 'christmas';
+        my ($fallbacks, $unavailable, @results) = (0, 0);
+        my $client = TestDstmClient->new;
+        local $INC{'Slim/Music/VirtualLibraries.pm'} = __FILE__;
+        local *Slim::Music::VirtualLibraries::getLibraryIdForClient = sub { $library };
+        local *Plugins::BlissMixerLab::Plugin::_mixFailed = sub { $fallbacks++ };
+        local *Plugins::BlissMixerLab::Plugin::_mixerNotAvailable = sub { $unavailable++ };
+        my $cb = sub { push @results, [@_] };
+        $guarded_failure->($client, $cb, 1);
+        is($fallbacks, 0, 'restricted fallback never invokes another mixer');
+        is_deeply($results[-1], [$client, []], 'restricted fallback completes with no tracks');
+        $guarded_unavailable->($client, $cb);
+        is($unavailable, 0, 'unavailable mixer does not fall back for a restricted library');
+        is_deeply($results[-1], [$client, []], 'unavailable restricted mixer completes with no tracks');
+        $library = '';
+        $guarded_failure->($client, $cb, 1);
+        is($fallbacks, 1, 'unrestricted failure retains the upstream fallback');
+        $guarded_unavailable->($client, $cb);
+        is($unavailable, 1, 'unrestricted unavailable mixer retains upstream handling');
+        my $snapshot_failure = Plugins::BlissMixerLab::Plugin->can('_mixerFailureForSnapshot');
+        $snapshot_failure->($client, $cb, 1, bless({}, 'CapturedSnapshot'));
+        is($fallbacks, 1, 'captured restricted snapshot remains fail-closed after the library is cleared');
+        is_deeply($results[-1], [$client, []], 'captured snapshot failure completes with no tracks');
+        $snapshot_failure->($client, $cb, 1, undef);
+        is($fallbacks, 2, 'failure without snapshot or current library uses the upstream fallback');
+    }
+}
+
+{
+    no warnings 'redefine';
     my $failure = Plugins::BlissMixerLab::Plugin->can('_mixerFailureForSnapshot');
     ok($failure, 'a captured library has a dedicated fail-closed mixer failure path');
     SKIP: {
         skip 'captured-library failure handler is unavailable', 2 unless $failure;
         my ($fallbacks, $result) = (0);
+        local $INC{'Slim/Music/VirtualLibraries.pm'} = __FILE__;
+        local *Slim::Music::VirtualLibraries::getLibraryIdForClient = sub { '' };
         local *Plugins::BlissMixerLab::Plugin::_mixFailed = sub { $fallbacks++ };
         $failure->(undef, sub { $result = $_[1] }, 0, bless({}, 'CapturedSnapshot'));
         ok(!$fallbacks && ref($result) eq 'ARRAY' && !@$result,
