@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.8
+
+- Support ListenBrainz guidance for DSTM candidate selection and diagnostics.
+
 ## 0.11.7
 
 - Shorten Last.fm selection evidence labels in the server log.

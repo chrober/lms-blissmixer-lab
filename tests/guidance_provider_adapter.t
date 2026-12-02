@@ -489,4 +489,12 @@ is($lastfm_evidence->{track_candidates}{'file:///library/candidate.flac'}, 0.6,
         123.25, 'jazz', sub {die 'disconnected'}, sub {$library}), 'failed context lookup is treated as stale');
 }
 
+my $listenbrainz_evidence = Plugins::BlissMixerLab::GuidanceProviderAdapter::_lastfm_evidence_from_result(
+    { valid => 1, signals => [
+        { candidate_id => 'artist-match', channel => 'listenbrainz_artist', score => 0.8 },
+        { candidate_id => 'track-match', channel => 'listenbrainz_track', score => 0.6 },
+    ] }, { valid => 0 },
+);
+is($listenbrainz_evidence->{artist_candidates}{'artist-match'}, 0.8, 'ListenBrainz artist evidence is retained');
+is($listenbrainz_evidence->{track_candidates}{'track-match'}, 0.6, 'ListenBrainz track evidence is retained');
 done_testing();

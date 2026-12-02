@@ -240,12 +240,12 @@ sub _lastfm_evidence_from_result {
         next unless defined $score && $score =~ /^(?:\d+(?:\.\d*)?|\.\d+)$/;
         $score = _bounded_positive_score($score);
         next unless $score > 0;
-        if (($channel || '') eq 'lastfm_artist') {
+        if (($channel || '') eq 'lastfm_artist' || ($channel || '') eq 'listenbrainz_artist') {
             $artist_candidates{$candidate_id} = $score
                 if !defined $artist_candidates{$candidate_id}
                     || $score > $artist_candidates{$candidate_id};
         }
-        elsif (($channel || '') eq 'lastfm_track') {
+        elsif (($channel || '') eq 'lastfm_track' || ($channel || '') eq 'listenbrainz_track') {
             $track_candidates{$candidate_id} = $score
                 if !defined $track_candidates{$candidate_id}
                     || $score > $track_candidates{$candidate_id};

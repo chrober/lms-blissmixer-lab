@@ -33,6 +33,7 @@ use Slim::Utils::Versions;
 use Plugins::BlissMixerLab::Settings;
 use Plugins::BlissMixerLab::Survey;
 use Plugins::BlissMixerLab::LastFmTrackSimilarity;
+use Plugins::BlissMixerLab::ListenBrainzSelection;
 use Plugins::BlissMixerLab::LocalLibrarySignals;
 use Plugins::BlissMixerLab::GuidanceProviderAdapter;
 use Plugins::BlissMixerLab::RepeatIdentitySnapshot;
@@ -1636,6 +1637,9 @@ sub _dstmMix {
 
             my $dstm_tracks = $prefs->get('dstm_tracks') || DEF_NUM_DSTM_TRACKS;
             my $lastfmContext = _lastfmGuidanceContext();
+            my $listenbrainzContext = _listenbrainzGuidanceContext();
+            my $listenbrainzActive = $listenbrainzContext->{enabled}
+                && ($listenbrainzContext->{track_guidance} || $listenbrainzContext->{artist_level});
             my $lastfmAvailable = $lastfmContext->{enabled} ? 1 : 0;
             my $lastfmProbability = $lastfmContext->{artist_strategy} eq 'target_share'
                 ? $lastfmContext->{artist_level} : 0;
@@ -1676,11 +1680,11 @@ sub _dstmMix {
                 $lastfmWeighting, $playCountInfluence
             );
             $poolMultiplier = 10
-                if ($lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements)
+                if ($lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive)
                 && $poolMultiplier < 10;
             my $requestCount = $dstm_tracks * $poolMultiplier;
             my $expandedSelection = $lastfmWeighting || $playCountWeighting
-                || $lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements;
+                || $lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive;
             my $shuffle = $expandedSelection ? 0 : 1;
             main::DEBUGLOG && $log->debug(sprintf(
                 'Candidate generation: strategy=%s, seeds=%d, requested=%d, selecting=%d, pool multiplier=%d, shuffle=%d, Last.fm artist mode=%s, artist probability=%d%%, artist influence=%d%%, play-count influence=%+d, Last.fm track influence=%d%%, last-played influence=%+d (horizon=%dd), library-age influence=%+d (horizon=%dd)',
@@ -1898,8 +1902,8 @@ sub _dstmMix {
                                     sub { Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id($client) },
                                 );
                             };
-                            my $complete_selection = sub {
-                            my $localSignals = shift;
+                            my $finish_selection = sub {
+                            my ($localSignals, $listenbrainzProfile) = @_;
                             unless ($still_current->()) { $cb->($client, []); return }
                             if ($lastfmWeighting || $lastfmTrackGuidance) {
                                 my @lastfmArgs = (
@@ -1913,7 +1917,7 @@ sub _dstmMix {
                                     $strategy, $localSignals,
                                     $lastfmArtistStrategy eq 'bounded_influence'
                                         ? $lastfmArtistInfluence : 0,
-                                    $providerLocalSignals,
+                                    $providerLocalSignals, $listenbrainzProfile,
                                 );
                                 if ($lastfmContext->{source} eq 'api_key') {
                                     _selectViaNativeLastFm(
@@ -1923,11 +1927,11 @@ sub _dstmMix {
                                 else {
                                     _selectViaLastFm(@lastfmArgs);
                                 }
-                            } elsif ($playCountWeighting || $localLibraryWeighting || $providerLocalSignals) {
+                            } elsif ($playCountWeighting || $localLibraryWeighting || $providerLocalSignals || $listenbrainzActive) {
                                 my $weightedUrls = _selectWeightedCandidates(
                                     \@trackObjs, $dstm_tracks, $playCountInfluence,
                                     undef, 0, undef, undef, 0, $strategy,
-                                    $localSignals, 0, $providerLocalSignals,
+                                    $localSignals, 0, $providerLocalSignals, $listenbrainzProfile,
                                 );
                                 $cb->($client, $weightedUrls);
                             } else {
@@ -1937,6 +1941,25 @@ sub _dstmMix {
                                 }
                                 $cb->($client, $tracks);
                             }
+                            };
+                            my $complete_selection = sub {
+                                my $localSignals = shift;
+                                return $finish_selection->($localSignals, undef) unless $listenbrainzActive;
+                                Plugins::BlissMixerLab::GuidanceProviderAdapter::lastfm_evidence_from_provider_async(
+                                    \@seedsToUse, \@trackObjs, $listenbrainzContext->{provider}, $listenbrainzContext->{resolved},
+                                    { trusted_context => {}, native_config => sub { Plugins::BlissGuidance::Discovery::native_spi_config(@_) },
+                                      score_batch_async => sub {
+                                          my ($config, $request, $done) = @_;
+                                          _scoreGuidanceThroughMixerAsync($port, $config, $request,
+                                              $listenbrainzContext->{resolved}{effective}, $listenbrainzContext->{provider}, $done);
+                                      } },
+                                    sub {
+                                        my $evidence = shift;
+                                        my $profile = Plugins::BlissMixerLab::ListenBrainzSelection::prepare(
+                                            \@trackObjs, $evidence, $listenbrainzContext);
+                                        $finish_selection->($localSignals, $profile);
+                                    },
+                                );
                             };
                             if ($providerLocalSignals) {
                                 Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider_async(
@@ -2097,7 +2120,7 @@ sub _guidanceHostPayload {
 sub _selectViaNativeLastFm {
     my ($seeds, $trackObjs, $finalCount, $cb, $artistWeighting,
         $targetPercent, $playCountInfluence, $trackGuidance, $strategy,
-        $localSignals, $artistInfluence, $providerSignals, $context) = @_;
+        $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile, $context) = @_;
     $artistWeighting ||= 0;
     $targetPercent ||= 0;
     $playCountInfluence ||= 0;
@@ -2186,6 +2209,7 @@ sub _selectViaNativeLastFm {
         $localSignals,
         $artistInfluence,
         $providerSignals,
+        $listenbrainzProfile,
     );
     $cb->($weightedUrls);
     });
@@ -2205,7 +2229,7 @@ sub _lastfmTrackNameKey {
 sub _selectViaLastFm {
     my ($seeds, $trackObjs, $finalCount, $cb, $artistWeighting,
         $targetPercent, $playCountInfluence, $trackGuidance, $strategy,
-    $localSignals, $artistInfluence, $providerSignals) = @_;
+    $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile) = @_;
     $artistWeighting ||= 0;
     $targetPercent ||= 0;
     $playCountInfluence ||= 0;
@@ -2278,7 +2302,7 @@ sub _selectViaLastFm {
             $cb->(_selectWeightedCandidates(
                 $trackObjs, $finalCount, $playCountInfluence,
                 undef, 0, undef, undef, 0, $strategy, $localSignals,
-                $artistInfluence, $providerSignals
+                $artistInfluence, $providerSignals, $listenbrainzProfile
             ));
             return;
         }
@@ -2302,6 +2326,7 @@ sub _selectViaLastFm {
             $localSignals,
             $artistInfluence,
             $providerSignals,
+            $listenbrainzProfile,
         ));
     };
 
@@ -2401,6 +2426,27 @@ sub _lastfmGuidanceContext {
     };
 }
 
+sub _listenbrainzGuidanceContext {
+    my $neutral = { enabled => 0, track_guidance => 0, artist_strategy => 'disabled', artist_level => 0 };
+    my $state = $labprefs->get('guidance_provider_state');
+    $state = { schema_version => 1, providers => {} } unless ref($state) eq 'HASH';
+    my $host = Plugins::BlissGuidance::Policy::host_state($state, 'listenbrainz');
+    return $neutral unless $host->{enabled};
+    my $discovery = Plugins::BlissGuidance::Discovery::discover();
+    my ($provider) = grep { ($_->{provider_id} || '') eq 'listenbrainz' } @{$discovery->{providers} || []};
+    return $neutral unless $provider && $provider->{available};
+    my $resolved = Plugins::BlissGuidance::Policy::resolve($provider, $host, {});
+    return $neutral unless $resolved->{valid} && $resolved->{enabled};
+    my $effective = $resolved->{effective} || {};
+    my $track = int($effective->{listenbrainz_track_influence} || 0);
+    my $level = int($effective->{listenbrainz_artist_level} || 0);
+    $track = $track < 0 ? 0 : $track > 100 ? 100 : $track;
+    $level = $level < 0 ? 0 : $level > 100 ? 100 : $level;
+    return { enabled => 1, track_guidance => $track, artist_level => $level,
+        artist_strategy => ($effective->{listenbrainz_artist_mode} || '') eq 'bounded_influence'
+            ? 'bounded_influence' : 'target_share', provider => $provider, resolved => $resolved };
+}
+
 sub _lastfmArtistWeightForDiagnostics {
     my ($entry, $artistInfluence) = @_;
     return 1 unless $entry;
@@ -2415,7 +2461,7 @@ sub _candidateSelectionSummaryDetails {
         $entries, $result, $poolSize, $lastfmArtists,
         $artistInfluence, $lastfmTarget,
         $trackMatchCount, $trackGuidance,
-        $playCountInfluence, $localSignals,
+        $playCountInfluence, $localSignals, $listenbrainzProfile,
     ) = @_;
 
     my @details;
@@ -2435,6 +2481,21 @@ sub _candidateSelectionSummaryDetails {
         'Last.fm tracks=%d/%d (influence=%d%%)',
         $trackMatchCount, $poolSize, $trackGuidance,
     ) if $trackGuidance;
+
+    if ($listenbrainzProfile && $listenbrainzProfile->{artist}) {
+        if ($listenbrainzProfile->{artist_level}) {
+            my $mode = ($listenbrainzProfile->{artist_strategy} || '') eq 'target_share'
+                ? 'target-share' : 'bounded-influence';
+            push @details, sprintf('ListenBrainz artists=%d/%d (%s=%d%%)',
+                scalar(grep { $_->{listenbrainz_artist_match} } @$entries),
+                $poolSize, $mode, $listenbrainzProfile->{artist_level});
+        }
+        if ($listenbrainzProfile->{track_level}) {
+            push @details, sprintf('ListenBrainz tracks=%d/%d (influence=%d%%)',
+                scalar(grep { $_->{listenbrainz_track_match} } @$entries),
+                $poolSize, $listenbrainzProfile->{track_level});
+        }
+    }
 
     if ($playCountInfluence) {
         my @counts = sort { $a <=> $b } map { $_->{playcount} } @$entries;
@@ -2560,7 +2621,7 @@ sub _libraryAgeHorizonDays {
 sub _selectWeightedCandidates {
     my ($trackObjs, $finalCount, $playCountInfluence, $lastfmArtists,
         $lastfmTarget, $random, $lastfmTracks, $trackGuidance, $strategy,
-        $localSignals, $artistInfluence, $providerSignals) = @_;
+        $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile) = @_;
     $trackGuidance ||= 0;
     $strategy ||= 'unknown';
     $artistInfluence ||= 0;
@@ -2571,9 +2632,12 @@ sub _selectWeightedCandidates {
     $lastfmTarget = 0 if $artistInfluence;
 
     my $trackWeightCallback = $trackGuidance || $artistInfluence
-        || ($localSignals && $localSignals->{active}) ? sub {
+        || ($localSignals && $localSignals->{active}) || $listenbrainzProfile ? sub {
         my ($track, $entry) = @_;
         my $weight = 1;
+        $weight *= Plugins::BlissMixerLab::ListenBrainzSelection::weight(
+            $listenbrainzProfile, $track, $entry,
+        ) if $listenbrainzProfile;
         if ($artistInfluence && $lastfmArtists) {
             my $artistKey = Plugins::BlissMixer::Plugin::_lastfmNormalizeArtist(
                 eval { $track->artistName } || ''
@@ -2647,7 +2711,7 @@ sub _selectWeightedCandidates {
             $entries, $result, $poolSize, $lastfmArtists,
             $artistInfluence, $lastfmTarget,
             $trackMatchCount, $trackGuidance,
-            $playCountInfluence, $localSignals,
+            $playCountInfluence, $localSignals, $listenbrainzProfile,
         );
         my $suffix = @$details ? ', ' . join(', ', @$details) : '';
         $log->info(sprintf(
@@ -2689,7 +2753,9 @@ sub _selectWeightedCandidates {
                     $entry, $artistInfluence
                 );
                 my $otherFactors = $similarityWeight * $playCountWeight
-                    * $trackWeight * $lastPlayedWeight * $libraryAgeWeight;
+                    * $trackWeight * $lastPlayedWeight * $libraryAgeWeight
+                    * ($entry->{listenbrainz_artist_weight} || 1)
+                    * ($entry->{listenbrainz_track_weight} || 1);
                 my $totalWeight = $entry->{weight} || 1;
                 my $key = defined $entry->{key} ? $entry->{key} : 0;
                 my $cutoff = @$selected && defined $selected->[-1]->{key}
@@ -2699,6 +2765,8 @@ sub _selectWeightedCandidates {
                     ['playcount', $playCountWeight],
                     ['Last.fm artist', $artistWeight],
                     ['Last.fm track', $trackWeight],
+                    ['ListenBrainz artist', $entry->{listenbrainz_artist_weight} || 1],
+                    ['ListenBrainz track', $entry->{listenbrainz_track_weight} || 1],
                     ['last-played', $lastPlayedWeight],
                     ['library-age', $libraryAgeWeight],
                 );
@@ -2714,10 +2782,18 @@ sub _selectWeightedCandidates {
                 my $diagnosticScore = $artistInfluence
                     ? $totalWeight : $otherFactors;
 
+                my $providerFactors = '';
+                my $listenbrainzActive = $listenbrainzProfile && $listenbrainzProfile->{artist};
+                if (!$listenbrainzActive || $trackGuidance || $artistInfluence || $lastfmTarget) {
+                    $providerFactors .= sprintf(', Last.fm-track=%.3f, Last.fm-artist=%.3f', $trackWeight, $artistWeight);
+                }
+                if ($listenbrainzActive) {
+                    $providerFactors .= sprintf(', ListenBrainz-track=%.3f, ListenBrainz-artist=%.3f',
+                        $entry->{listenbrainz_track_weight} || 1, $entry->{listenbrainz_artist_weight} || 1);
+                }
                 $log->debug(sprintf(
-                    '    Diagnostics: similarity=%.3f, playcount=%.3f, Last.fm-track=%.3f, Last.fm-artist=%.3f, last-played=%.3f (signal=%s), library-age=%.3f (signal=%s) => %s=%.3f',
-                    $similarityWeight, $playCountWeight, $trackWeight,
-                    $artistWeight,
+                    '    Diagnostics: similarity=%.3f, playcount=%.3f%s, last-played=%.3f (signal=%s), library-age=%.3f (signal=%s) => %s=%.3f',
+                    $similarityWeight, $playCountWeight, $providerFactors,
                     $lastPlayedWeight,
                     defined $entry->{last_played_signal}
                         ? sprintf('%.3f', $entry->{last_played_signal}) : 'n/a',
@@ -2738,6 +2814,11 @@ sub _selectWeightedCandidates {
                             '    Selection: dominant boost=%s; Last.fm artist mode=%s; score before Last.fm artist share=%.3f x Last.fm artist share multiplier=%.3f => final score=%.3f; key=%.6f >= cutoff=%.6f',
                             $dominantBoost, $artistMode, $otherFactors, $artistWeight,
                             $totalWeight, $key, $cutoff,
+                        ));
+                    } elsif ($listenbrainzActive) {
+                        $log->debug(sprintf(
+                            '    Selection: dominant boost=%s; final score=%.3f; key=%.6f >= cutoff=%.6f',
+                            $dominantBoost, $totalWeight, $key, $cutoff,
                         ));
                     } else {
                         $log->debug(sprintf(
@@ -2817,9 +2898,13 @@ sub _selectionDate {
 sub _selectionEvidenceTier {
     my $entry = shift;
     my $hasTrackMatch = ($entry->{track_support} || 0) > 0;
-    return $entry->{endorsed}
+    my $listenbrainz = $entry->{listenbrainz_artist_match}
+        ? ($entry->{listenbrainz_track_match} ? 'listenbrainz (a+t)' : 'listenbrainz (a)')
+        : ($entry->{listenbrainz_track_match} ? 'listenbrainz (t)' : '');
+    my $lastfm = $entry->{endorsed}
         ? ($hasTrackMatch ? 'last.fm (a+t)' : 'last.fm (a)')
-        : ($hasTrackMatch ? 'last.fm (t)' : 'bliss-only');
+        : ($hasTrackMatch ? 'last.fm (t)' : '');
+    return join(' + ', grep { length $_ } ($lastfm, $listenbrainz)) || 'bliss-only';
 }
 
 sub _lastfmTrackWeight {

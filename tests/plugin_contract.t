@@ -24,7 +24,7 @@ BEGIN {
 
     package main;
     sub INFOLOG () { 0 }
-    sub DEBUGLOG () { 0 }
+    sub DEBUGLOG () { $TestLog::DEBUG_ENABLED || 0 }
     sub WEBUI () { 0 }
     sub ISWINDOWS () { 0 }
     sub ISMAC () { 0 }
@@ -83,9 +83,10 @@ BEGIN {
     $INC{'Slim/Utils/Prefs.pm'} = __FILE__;
 
     package TestLog;
+    our ($DEBUG_ENABLED, @DEBUG_LINES);
     sub warn { return }
     sub info { return }
-    sub debug { return }
+    sub debug { push @DEBUG_LINES, $_[1] }
     sub error { return }
     sub is_info { return 0 }
     sub is_debug { return 0 }
@@ -909,6 +910,29 @@ is_deeply(
     'Lab obtains the direct API key only through the non-serialized environment hook',
 );
 $Plugins::LastFmGuidance::Plugin::source = 'lastmix';
+{
+    no warnings 'redefine';
+    local *Plugins::BlissGuidance::Discovery::discover = sub {
+        return { providers => [{provider_id => 'listenbrainz', available => 1}] };
+    };
+    local *Plugins::BlissGuidance::Policy::resolve = sub {
+        return { valid => 1, enabled => 1, effective => {
+            listenbrainz_artist_mode => 'bounded_influence',
+            listenbrainz_artist_level => 80, listenbrainz_track_influence => 75,
+        } };
+    };
+    $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{listenbrainz} = { enabled => 1 };
+    my $lb = Plugins::BlissMixerLab::Plugin::_listenbrainzGuidanceContext();
+    ok($lb->{enabled}, 'enabled ListenBrainz provider is resolved');
+    is($lb->{artist_level}, 80, 'ListenBrainz artist strength comes from resolved provider policy');
+    is($lb->{track_guidance}, 75, 'ListenBrainz recording strength comes from resolved provider policy');
+    is(Plugins::BlissMixerLab::Plugin::_selectionEvidenceTier({listenbrainz_artist_match => 1}),
+        'listenbrainz (a)', 'ListenBrainz artist support has the requested compact label');
+    is(Plugins::BlissMixerLab::Plugin::_selectionEvidenceTier({endorsed => 1, listenbrainz_artist_match => 1}),
+        'last.fm (a) + listenbrainz (a)', 'both similarity sources retain their provenance');
+    $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{listenbrainz}{enabled} = 0;
+    ok(!Plugins::BlissMixerLab::Plugin::_listenbrainzGuidanceContext()->{enabled}, 'disabled ListenBrainz remains inactive');
+}
 $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{lastfm}{enabled} = 0;
 ok(!Plugins::BlissMixerLab::Plugin::_lastfmGuidanceContext()->{enabled},
     'disabling the Last.fm provider makes Lab guidance neutral');
@@ -969,6 +993,68 @@ my @lastfm_track_candidates = (
     TestTrack->new('unmatched', 0, 'Artist', 'Unmatched'),
     TestTrack->new('track-match', 0, 'Artist', 'Matched'),
 );
+my $lb_profile = Plugins::BlissMixerLab::ListenBrainzSelection::prepare(
+    \@lastfm_track_candidates,
+    { valid => 1, artist_candidates => { 'track-match' => 1 }, track_candidates => {} },
+    { artist_strategy => 'bounded_influence', artist_level => 80, track_guidance => 0 },
+);
+{
+    local $TestLog::DEBUG_ENABLED = 1;
+    local @TestLog::DEBUG_LINES;
+    Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
+        'static weights', undef, 0, 0, $lb_profile,
+    );
+    ok(scalar(grep { /Selection: dominant boost=ListenBrainz artist;/ } @TestLog::DEBUG_LINES),
+        'selection diagnostics identify the ListenBrainz artist as dominant');
+    ok(scalar(grep { /Diagnostics:.*combined score=6\.310/ } @TestLog::DEBUG_LINES),
+        'combined diagnostic score includes the ListenBrainz factor');
+    ok(scalar(grep { /Diagnostics:.*ListenBrainz-artist=6\.310/ && !/Last\.fm/ } @TestLog::DEBUG_LINES),
+        'ListenBrainz-only diagnostics show its artist factor without disabled Last.fm');
+    ok(!scalar(grep { /Selection:.*Last\.fm/ } @TestLog::DEBUG_LINES),
+        'ListenBrainz-only selection does not mention disabled Last.fm');
+}
+is_deeply(
+    Plugins::BlissMixerLab::Plugin::_candidateSelectionSummaryDetails(
+        [{ listenbrainz_artist_match => 1, listenbrainz_track_match => 0 },
+         { listenbrainz_artist_match => 0, listenbrainz_track_match => 1 }],
+        {}, 2, undef, 0, 0, 0, 0, 0, undef,
+        { artist => {}, artist_strategy => 'bounded_influence', artist_level => 80, track_level => 75 },
+    ),
+    ['ListenBrainz artists=1/2 (bounded-influence=80%)',
+     'ListenBrainz tracks=1/2 (influence=75%)'],
+    'candidate summary reports ListenBrainz matches and configured influences',
+);
+{
+    local $TestLog::DEBUG_ENABLED = 1;
+    local @TestLog::DEBUG_LINES;
+    Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
+        'static weights', undef, 0, 0, undef,
+    );
+    ok(scalar(grep { $_ eq '    Selection: no effective reranking => kept Bliss candidate order' } @TestLog::DEBUG_LINES),
+        'without ListenBrainz the established selection log remains unchanged');
+}
+is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+    \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
+    'static weights', undef, 0, 0, $lb_profile,
+), ['track-match'], 'ListenBrainz artist evidence influences final Lab selection');
+is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+    \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 },
+    {mbid => {}, name => {'artist|matched' => 1}}, 100,
+    'static weights', undef, 0, 0, $lb_profile,
+), ['track-match'], 'Last.fm and ListenBrainz can contribute to the same selection');
+{
+    local $TestLog::DEBUG_ENABLED = 1;
+    local @TestLog::DEBUG_LINES;
+    Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 },
+        {mbid => {}, name => {'artist|matched' => 1}}, 100,
+        'static weights', undef, 0, 0, $lb_profile,
+    );
+    ok(scalar(grep { /Diagnostics:.*Last\.fm-track=.*ListenBrainz-artist=/ } @TestLog::DEBUG_LINES),
+        'diagnostics report both providers when both contribute');
+}
 is_deeply(
     Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
         \@lastfm_track_candidates,
