@@ -56,11 +56,11 @@ for description, needle in required.items():
         fail(f"missing {description}: {needle}")
 
 for selection_tier in (
-    "bliss-only", "last.fm-endorsed (a)", "last.fm-endorsed (t)",
+    "bliss-only", "last.fm (a)", "last.fm (t)",
 ):
     if selection_tier not in plugin_source:
         fail(f"selection logging must retain the {selection_tier} evidence tier")
-if "last.fm-endorsed (a+t)" not in plugin_source:
+if "last.fm (a+t)" not in plugin_source:
     fail("selection logging must distinguish combined artist and track evidence")
 if "continuing mixes and deferring the database refresh" not in plugin_source:
     fail("DSTM must remain available while upstream analysis updates bliss.db")

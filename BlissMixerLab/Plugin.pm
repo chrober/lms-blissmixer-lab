@@ -2818,8 +2818,8 @@ sub _selectionEvidenceTier {
     my $entry = shift;
     my $hasTrackMatch = ($entry->{track_support} || 0) > 0;
     return $entry->{endorsed}
-        ? ($hasTrackMatch ? 'last.fm-endorsed (a+t)' : 'last.fm-endorsed (a)')
-        : ($hasTrackMatch ? 'last.fm-endorsed (t)' : 'bliss-only');
+        ? ($hasTrackMatch ? 'last.fm (a+t)' : 'last.fm (a)')
+        : ($hasTrackMatch ? 'last.fm (t)' : 'bliss-only');
 }
 
 sub _lastfmTrackWeight {

@@ -1264,11 +1264,11 @@ like($selection_log_lines->[0], qr/^  Ten Years After - Here They Come$/,
     'selection log starts with the candidate title');
 like($selection_log_lines->[1], qr/^    \[ .*bliss-only.* \| playcount=/,
     'selection metadata retains the Bliss-only tier and play count');
-like($selection_log_lines->[3], qr/last\.fm-endorsed \(a\)/,
+like($selection_log_lines->[3], qr/last\.fm \(a\)/,
     'selection metadata marks artist endorsement');
-like($selection_log_lines->[5], qr/last\.fm-endorsed \(a\+t\)/,
+like($selection_log_lines->[5], qr/last\.fm \(a\+t\)/,
     'selection metadata distinguishes recording plus artist evidence');
-like($selection_log_lines->[7], qr/last\.fm-endorsed \(t\)/,
+like($selection_log_lines->[7], qr/last\.fm \(t\)/,
     'selection metadata marks recording-only endorsement');
 like($selection_log_lines->[1], qr/similarity-rank\s+2\/20 .* \]$/,
     'selection metadata keeps the historical space before the closing bracket');
@@ -1307,7 +1307,7 @@ my $artist_only_log = Plugins::BlissMixerLab::Plugin::_selectionLogLines(
 is($artist_only_log->[0], '  Artist - Title',
     'artist-only output starts with the candidate title');
 like($artist_only_log->[1],
-    qr/^    \[.*\|\s*last\.fm-endorsed \(a\)\s*\]$/,
+    qr/^    \[.*\|\s*last\.fm \(a\)\s*\]$/,
     'artist-only metadata retains the historical centered two-column layout');
 
 is_deeply(

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.7
+
+- Shorten Last.fm selection evidence labels in the server log.
+- Preserve the upstream fallback while guarding virtual-library restrictions.
+
 ## 0.11.6
 
 - Speed up virtual-library candidate snapshot loading in the native mixer.
