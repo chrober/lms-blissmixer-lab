@@ -61,7 +61,7 @@ Guidance providers influence the ranking of an already Bliss-derived candidate p
 | [Better Call Bliss](https://github.com/chrober/lms-better-call-bliss) | Separately optimizes playlists and player queues; can use a learned matrix supplied by an enabled Lab installation | No |
 | [Library Signals](https://github.com/chrober/lms-guidance-library-signals) | Optional guidance from play counts, last-played dates, and library age for **Bliss (Lab)** DSTM mixes | No |
 | [Last.fm Guidance](https://github.com/chrober/lms-guidance-lastfm) | Optional similar-track and similar-artist guidance for **Bliss (Lab)** DSTM mixes | No |
-| [ListenBrainz Guidance](https://github.com/chrober/lms-guidance-listenbrainz) | Optional similar-recording and similar-artist guidance for **Bliss (Lab)** DSTM mixes | No |
+| [ListenBrainz Guidance](https://github.com/chrober/lms-guidance-listenbrainz) | Optional similar-track and similar-artist guidance for **Bliss (Lab)** DSTM mixes | No |
 
 Bliss Mixer Lab installs alongside [Bliss Mixer](https://github.com/CDrummond/lms-blissmixer). It does not modify that plugin or its library analysis, or replace its DSTM provider.
 
