@@ -16,11 +16,11 @@ Take a music-preference survey and let the plugin learn a similarity matrix from
 
 **Don't Stop the Music (DSTM)** automatically chooses more tracks to keep music playing. Bliss Mixer Lab adds a separate **Bliss (Lab)** provider, so you can experiment with enhanced mixing while keeping the Bliss provider available.
 
-The Lab provider follows the mixing strategy and filters configured in [Bliss Mixer](https://github.com/CDrummond/lms-blissmixer) and can add learned preferences and optional guidance from listening history or Last.fm.
+The Lab provider follows the mixing strategy and filters configured in [Bliss Mixer](https://github.com/CDrummond/lms-blissmixer) and can add learned preferences and optional guidance from compatible providers.
 
-### Guide your DSTM mixes with listening history or Last.fm
+### Guide your DSTM mixes with optional providers
 
-Install the optional [Library Signals](https://github.com/chrober/lms-guidance-library-signals) and/or [Last.fm Guidance](https://github.com/chrober/lms-guidance-lastfm) plugins and enable them in Bliss Mixer Lab to influence track choices in **Bliss (Lab)** Don't Stop the Music mixes.
+Install and enable compatible guidance plugins in Bliss Mixer Lab to influence track choices in **Bliss (Lab)** Don't Stop the Music mixes. Examples include [Library Signals](https://github.com/chrober/lms-guidance-library-signals), [Last.fm Guidance](https://github.com/chrober/lms-guidance-lastfm), and [ListenBrainz Guidance](https://github.com/chrober/lms-guidance-listenbrainz).
 
 For example, Library Signals can help you rediscover songs you haven't played in a long time, favor newly added music, or give rarely played tracks more attention. Last.fm Guidance brings in similar-track and similar-artist information as another way to identify promising music.
 
@@ -47,7 +47,7 @@ Use **Create bliss mix (Lab)** for tracks, albums, or artists, along with **Simi
 - Preference-learning survey and native learner producing a learned similarity matrix, with configurable influence and training-data backup/restore.
 - Separate **Bliss (Lab)** DSTM provider that follows the strategy, filters, and candidate-selection refinements configured in [Bliss Mixer](https://github.com/CDrummond/lms-blissmixer).
 - MusicBrainz-ID-aware artist repeat policies: shared artist, primary artist, or exact credit.
-- Optional integration with compatible **Bliss Guidance** providers such as [Library Signals](https://github.com/chrober/lms-guidance-library-signals) and [Last.fm](https://github.com/chrober/lms-guidance-lastfm). Hosts discover these separately installed providers but keep them disabled until you enable them.
+- Optional integration with compatible **Bliss Guidance** providers. The Lab discovers these separately installed providers but keeps them disabled until you enable them.
 - Separate Lab context-menu actions, alongside those provided by [Bliss Mixer](https://github.com/CDrummond/lms-blissmixer).
 
 Guidance providers influence the ranking of an already Bliss-derived candidate pool. They do not replace Bliss similarity or independently select tracks.
@@ -61,6 +61,7 @@ Guidance providers influence the ranking of an already Bliss-derived candidate p
 | [Better Call Bliss](https://github.com/chrober/lms-better-call-bliss) | Separately optimizes playlists and player queues; can use a learned matrix supplied by an enabled Lab installation | No |
 | [Library Signals](https://github.com/chrober/lms-guidance-library-signals) | Optional guidance from play counts, last-played dates, and library age for **Bliss (Lab)** DSTM mixes | No |
 | [Last.fm Guidance](https://github.com/chrober/lms-guidance-lastfm) | Optional similar-track and similar-artist guidance for **Bliss (Lab)** DSTM mixes | No |
+| [ListenBrainz Guidance](https://github.com/chrober/lms-guidance-listenbrainz) | Optional similar-recording and similar-artist guidance for **Bliss (Lab)** DSTM mixes | No |
 
 Bliss Mixer Lab installs alongside [Bliss Mixer](https://github.com/CDrummond/lms-blissmixer). It does not modify that plugin or its library analysis, or replace its DSTM provider.
 
@@ -74,10 +75,10 @@ flowchart TB
     Lab --> DSTM["Bliss (Lab)<br/>Don't Stop the Music"]
     Lab --> Actions["Lab context-menu actions<br/>Create mix / Similar tracks"]
 
-    Guidance["Optional guidance providers<br/>Library Signals / Last.fm"] -.-> DSTM
+    Guidance["Optional guidance providers"] -.-> DSTM
 ```
 
-Bliss Mixer Lab builds on Bliss Mixer's existing library analysis and settings without modifying that plugin. Its experimental mixer can use a learned similarity matrix, while the separate **Bliss (Lab)** DSTM provider can also incorporate optional guidance from Library Signals and Last.fm.
+Bliss Mixer Lab builds on Bliss Mixer's existing library analysis and settings without modifying that plugin. Its experimental mixer can use a learned similarity matrix, while the separate **Bliss (Lab)** DSTM provider can also incorporate optional guidance from compatible providers.
 
 ## Requirements
 
@@ -86,9 +87,9 @@ Bliss Mixer Lab builds on Bliss Mixer's existing library analysis and settings w
 - A completed Bliss library analysis, with a readable `bliss.db` in the LMS preferences directory.
 - A configured local music folder whose tracks match that analysis.
 - Compatible native `bliss-mixer-lab` and `bliss-learner` binaries. Official plugin-feed packages provide binaries for Windows, macOS, x86_64 Linux, ARM64 Linux, and ARMHF Linux.
-- **Optional:** [Library Signals](https://github.com/chrober/lms-guidance-library-signals) and/or [Last.fm Guidance](https://github.com/chrober/lms-guidance-lastfm), installed separately and enabled in Bliss Mixer Lab. [Better Call Bliss](https://github.com/chrober/lms-better-call-bliss) is not required.
+- **Optional:** Compatible Bliss Guidance providers, installed separately and enabled in Bliss Mixer Lab. [Better Call Bliss](https://github.com/chrober/lms-better-call-bliss) is not required.
 
-Bliss Mixer Lab can create mixes without a learned similarity matrix or either guidance provider. It uses Bliss Mixer's acoustic analysis and mixing preferences; the learned matrix and additional guidance enhance the results only when available and enabled.
+Bliss Mixer Lab can create mixes without a learned similarity matrix or guidance providers. It uses Bliss Mixer's acoustic analysis and mixing preferences; the learned matrix and additional guidance enhance the results only when available and enabled.
 
 ## Installation
 
@@ -109,7 +110,7 @@ The feed selects the matching package, including the native `bliss-mixer-lab` an
 1. Open the **Bliss Mixer Lab** settings page and review its experimental options.
 2. To try its automatic mixing, select **Bliss (Lab)** as the **Don't Stop the Music** provider.
 3. To personalize mixes, complete the preference-learning survey and enable the learned weighting where applicable.
-4. Optionally install and enable compatible guidance providers to let listening history or Last.fm information contribute to selections.
+4. Optionally install and enable compatible guidance providers to contribute additional information to selections.
 5. Try **Create bliss mix (Lab)** or the Lab's similar-track actions from the appropriate track, album, or artist menu.
 
 If you prefer standard mixing, you can continue using [Bliss Mixer](https://github.com/CDrummond/lms-blissmixer) and its DSTM provider.
