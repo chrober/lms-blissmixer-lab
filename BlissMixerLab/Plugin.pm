@@ -2094,6 +2094,9 @@ sub _guidanceHostPayload {
             && $wirePolicy{$key} =~ /^-?\d+\z/;
         $wirePolicy{$key} = 0 + $wirePolicy{$key};
     }
+    if (($config->{spi_version} || 0) == 3 && ref($config->{selected_channels}) eq 'ARRAY') {
+        $wirePolicy{selected_channels} = $config->{selected_channels};
+    }
     return {
         request_version => 'guidance_host_request_v1',
         job_id => $request->{job_id} || 'blissmixerlab',
