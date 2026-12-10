@@ -2052,7 +2052,7 @@ sub _scoreGuidanceThroughMixerAsync {
     my ($port, $config, $request, $policy, $provider, $cb) = @_;
     return $cb->({valid=>0, signals=>[], diagnostic=>'native mixer port is unavailable'})
         unless defined $port && $port =~ /^\d+$/ && $port > 0;
-    my $payload = _guidanceHostPayload($config, $request, $policy);
+    my $payload = _guidanceHostPayload($config, $request, $policy, $provider);
     my $timeout = ($payload->{deadline_ms} / 1000) + 1;
     Slim::Networking::SimpleAsyncHTTP->new(
         sub {
@@ -2082,7 +2082,7 @@ sub _dispatchGuidanceDiagnostics {
 }
 
 sub _guidanceHostPayload {
-    my ($config, $request, $policy) = @_;
+    my ($config, $request, $policy, $provider) = @_;
     $config = {} unless ref($config) eq 'HASH';
     $request = {} unless ref($request) eq 'HASH';
     $policy = {} unless ref($policy) eq 'HASH';
@@ -2094,8 +2094,17 @@ sub _guidanceHostPayload {
             && $wirePolicy{$key} =~ /^-?\d+\z/;
         $wirePolicy{$key} = 0 + $wirePolicy{$key};
     }
-    if (($config->{spi_version} || 0) == 3 && ref($config->{selected_channels}) eq 'ARRAY') {
-        $wirePolicy{selected_channels} = $config->{selected_channels};
+    if (($config->{spi_version} || 0) == 3) {
+        my $controls = ref($provider) eq 'HASH' && ref($provider->{descriptor}) eq 'HASH'
+            && ref($provider->{descriptor}{controls}) eq 'ARRAY' ? $provider->{descriptor}{controls} : [];
+        $wirePolicy{selected_channels} = [map {
+            +{ channel => $_->{guidance_channel}, policy => 'bounded_influence',
+                weight => (0 + $wirePolicy{$_->{key}}) / 100 }
+        } grep {
+            ref($_) eq 'HASH' && $_->{guidance_channel} && $_->{key}
+                && defined($wirePolicy{$_->{key}}) && $wirePolicy{$_->{key}} =~ /^-?\d+$/
+                && $wirePolicy{$_->{key}} != 0
+        } @$controls];
     }
     return {
         request_version => 'guidance_host_request_v1',

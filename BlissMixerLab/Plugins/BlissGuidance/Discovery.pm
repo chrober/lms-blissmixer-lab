@@ -316,14 +316,7 @@ sub _validate_native_config {
     return 'configuration resources is not an array' unless ref($config->{resources}) eq 'ARRAY';
     if (($descriptor->{native_spi}->{spi_version} || 0) == 3) {
         return 'configuration SPI version does not match descriptor' unless ($config->{spi_version} || 0) == 3;
-        return 'configuration channel selections are not an array' unless ref($config->{selected_channels}) eq 'ARRAY';
-        my %declared = map { $_ => 1 } values %{$descriptor->{native_spi}->{channels}};
-        my %seen;
-        for my $selection (@{$config->{selected_channels}}) {
-            return 'invalid channel selection' unless ref($selection) eq 'HASH'
-                && defined($selection->{channel}) && $declared{$selection->{channel}}
-                && !$seen{$selection->{channel}}++;
-        }
+        return 'provider must not supply host channel selections' if exists $config->{selected_channels};
     }
     return '';
 }
