@@ -273,9 +273,10 @@ sub _validate_descriptor {
     return 'native provider ID is invalid'
         unless ($native->{provider_id} || '') =~ /^[a-z][a-z0-9-]{1,63}$/;
     return 'native SPI version is unsupported'
-        unless ($native->{spi_version} || 0) == NATIVE_SPI_VERSION;
+        unless ($native->{spi_version} || 0) == NATIVE_SPI_VERSION || ($native->{spi_version} || 0) == 3;
     return 'native protocol is unsupported'
-        unless ($native->{protocol} || '') eq NATIVE_PROTOCOL;
+        unless ($native->{protocol} || '') eq (($native->{spi_version} || 0) == 3
+            ? 'bliss-guidance-jsonl-v3' : NATIVE_PROTOCOL);
     return 'native channel mapping is missing'
         unless ref($native->{channels}) eq 'HASH' && keys %{$native->{channels}};
     my %native_channels = map { $native->{channels}->{$_} => 1 } keys %{$native->{channels}};
