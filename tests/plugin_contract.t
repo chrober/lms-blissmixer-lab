@@ -1039,6 +1039,22 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
     'static weights', undef, 0, 0, $lb_profile,
 ), ['track-match'], 'ListenBrainz artist evidence influences final Lab selection');
+my $generic_profile = {provider_id=>'third-party', by_candidate=>{
+    'track-match'=>{weight=>8, contributions=>[{channel=>'rating', contribution=>0.9}]},
+}};
+is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+    \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
+    'static weights', undef, 0, 0, undef, [$generic_profile],
+), ['track-match'], 'unfamiliar bounded provider influences selection without provider-specific logic');
+{
+    local $TestLog::DEBUG_ENABLED = 1;
+    local @TestLog::DEBUG_LINES;
+    Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
+        'static weights', undef, 0, 0, undef, [$generic_profile]);
+    ok(scalar(grep { /Guidance third-party: rating=\+0\.900; weight=8\.000/ } @TestLog::DEBUG_LINES),
+        'generic provider and contribution are visible in debug output');
+}
 is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 },
     {mbid => {}, name => {'artist|matched' => 1}}, 100,

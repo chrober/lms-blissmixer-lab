@@ -2633,7 +2633,8 @@ sub _libraryAgeHorizonDays {
 sub _selectWeightedCandidates {
     my ($trackObjs, $finalCount, $playCountInfluence, $lastfmArtists,
         $lastfmTarget, $random, $lastfmTracks, $trackGuidance, $strategy,
-        $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile) = @_;
+        $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile, $genericProfiles) = @_;
+    $genericProfiles = [] unless ref($genericProfiles) eq 'ARRAY';
     $trackGuidance ||= 0;
     $strategy ||= 'unknown';
     $artistInfluence ||= 0;
@@ -2644,9 +2645,17 @@ sub _selectWeightedCandidates {
     $lastfmTarget = 0 if $artistInfluence;
 
     my $trackWeightCallback = $trackGuidance || $artistInfluence
-        || ($localSignals && $localSignals->{active}) || $listenbrainzProfile ? sub {
+        || ($localSignals && $localSignals->{active}) || $listenbrainzProfile || @$genericProfiles ? sub {
         my ($track, $entry) = @_;
         my $weight = 1;
+        my $url = eval { $track->url } || '';
+        for my $profile (@$genericProfiles) {
+            next unless ref($profile) eq 'HASH' && ref($profile->{by_candidate}) eq 'HASH';
+            my $candidate = $profile->{by_candidate}{$url};
+            next unless ref($candidate) eq 'HASH' && defined($candidate->{weight});
+            $weight *= $candidate->{weight};
+            push @{$entry->{generic_guidance}}, {provider_id=>$profile->{provider_id}, %$candidate};
+        }
         $weight *= Plugins::BlissMixerLab::ListenBrainzSelection::weight(
             $listenbrainzProfile, $track, $entry,
         ) if $listenbrainzProfile;
@@ -2756,6 +2765,17 @@ sub _selectWeightedCandidates {
                     } sort keys %{$entry->{aggregate_guidance}};
                     $log->debug('    Aggregate guidance contributions: ' . join(', ', @aggregate)) if @aggregate;
                 }
+                for my $generic (@{ref($entry->{generic_guidance}) eq 'ARRAY' ? $entry->{generic_guidance} : []}) {
+                    my $id = $generic->{provider_id} || 'provider';
+                    $id =~ s/[^A-Za-z0-9._-]/_/g;
+                    my @contributions = map {
+                        my $channel = $_->{channel} || 'channel';
+                        $channel =~ s/[^A-Za-z0-9._-]/_/g;
+                        sprintf('%s=%+.3f', $channel, $_->{contribution})
+                    } @{$generic->{contributions} || []};
+                    $log->debug(sprintf('    Guidance %s: %s; weight=%.3f',
+                        $id, join(', ', @contributions), $generic->{weight}));
+                }
                 my $similarityWeight = $entry->{similarity_weight} || 1;
                 my $playCountWeight = $entry->{playcount_weight} || 1;
                 my $trackWeight = $entry->{track_weight} || 1;
@@ -2768,6 +2788,7 @@ sub _selectWeightedCandidates {
                     * $trackWeight * $lastPlayedWeight * $libraryAgeWeight
                     * ($entry->{listenbrainz_artist_weight} || 1)
                     * ($entry->{listenbrainz_track_weight} || 1);
+                $otherFactors *= $_->{weight} for @{ref($entry->{generic_guidance}) eq 'ARRAY' ? $entry->{generic_guidance} : []};
                 my $totalWeight = $entry->{weight} || 1;
                 my $key = defined $entry->{key} ? $entry->{key} : 0;
                 my $cutoff = @$selected && defined $selected->[-1]->{key}
@@ -2781,6 +2802,8 @@ sub _selectWeightedCandidates {
                     ['ListenBrainz track', $entry->{listenbrainz_track_weight} || 1],
                     ['last-played', $lastPlayedWeight],
                     ['library-age', $libraryAgeWeight],
+                    (map { my $id = $_->{provider_id} || 'guidance'; $id =~ s/[^A-Za-z0-9._-]/_/g; [$id, $_->{weight}] }
+                        @{ref($entry->{generic_guidance}) eq 'ARRAY' ? $entry->{generic_guidance} : []}),
                 );
                 my $dominantBoost = $boosts[0]->[1] > 1.000001
                     ? $boosts[0]->[0] : 'none';
