@@ -2194,6 +2194,7 @@ sub _guidanceHostPayload {
             options => ref($config->{options}) eq 'HASH' ? $config->{options} : {},
             artifacts => ref($config->{artifacts}) eq 'ARRAY' ? $config->{artifacts} : [],
             resources => ref($config->{resources}) eq 'ARRAY' ? $config->{resources} : [],
+            (exists($config->{resources_v3}) ? (resources_v3 => $config->{resources_v3}) : ()),
         },
         policy => \%wirePolicy,
         anchors => ref($request->{anchors}) eq 'ARRAY' ? $request->{anchors} : [],

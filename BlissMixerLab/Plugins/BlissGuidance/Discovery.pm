@@ -331,6 +331,29 @@ sub _validate_native_config {
     return 'configuration options is not an object' unless ref($config->{options}) eq 'HASH';
     return 'configuration artifacts is not an array' unless ref($config->{artifacts}) eq 'ARRAY';
     return 'configuration resources is not an array' unless ref($config->{resources}) eq 'ARRAY';
+    for my $resource (@{$config->{resources}}) {
+        return 'legacy resource cannot carry v3 consistency'
+            if ref($resource) eq 'HASH' && exists $resource->{consistency};
+    }
+    if (exists $config->{resources_v3}) {
+        return 'v3 resources require v3 and cannot mix with legacy resources'
+            unless ($descriptor->{native_spi}->{spi_version} || 0) == 3 && !@{$config->{resources}};
+        return 'configuration resources_v3 is not an array' unless ref($config->{resources_v3}) eq 'ARRAY';
+        for my $resource (@{$config->{resources_v3}}) {
+            return 'invalid v3 resource' unless ref($resource) eq 'HASH'
+                && defined($resource->{kind}) && !ref($resource->{kind}) && length($resource->{kind})
+                && defined($resource->{path}) && !ref($resource->{path}) && length($resource->{path})
+                && ($resource->{access} || '') eq 'read_only'
+                && ref($resource->{consistency}) eq 'HASH';
+            my $consistency = $resource->{consistency};
+            my $kind = $consistency->{kind} || '';
+            return 'invalid v3 resource consistency' unless $kind =~ /^(?:snapshot|generation_guard|live)$/;
+            return 'v3 resource generation is required'
+                if $kind ne 'live' && (!defined($consistency->{generation}) || ref($consistency->{generation}) || $consistency->{generation} !~ /\S/);
+            return 'invalid v3 resource consistency fields'
+                if grep { $_ ne 'kind' && !($kind ne 'live' && $_ eq 'generation') } keys %$consistency;
+        }
+    }
     if (($descriptor->{native_spi}->{spi_version} || 0) == 3) {
         return 'configuration SPI version does not match descriptor' unless ($config->{spi_version} || 0) == 3;
         return 'provider must not supply host channel selections' if exists $config->{selected_channels};

@@ -1545,13 +1545,17 @@ unlike(JSON::PP::encode_json($native_guidance_payload), qr/test-secret/,
     'the direct Last.fm API key never enters the native guidance payload');
 
 my $v3_guidance_payload = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload(
-    { id => 'third-party-provider', program => '/trusted/provider', spi_version => 3 },
+    { id => 'third-party-provider', program => '/trusted/provider', spi_version => 3,
+      resources_v3=>[{kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot', generation=>'sha256:abc'}}] },
     {}, { rating_influence => 70 },
     { descriptor => { controls => [{key=>'rating_influence', guidance_channel=>'personal_rating'}] } },
 );
 is_deeply($v3_guidance_payload->{policy}{selected_channels},
     [{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.7}],
     'Lab derives v3 channel choices from resolved host settings and provider metadata');
+is_deeply($v3_guidance_payload->{provider}{resources_v3}, [{kind=>'features', path=>'/trusted/features',
+    access=>'read_only', consistency=>{kind=>'snapshot', generation=>'sha256:abc'}}],
+    'Lab transports the snapshot and exact generation to the native host');
 
 my $stringified_influences = {
     playcount_influence => '-70',
