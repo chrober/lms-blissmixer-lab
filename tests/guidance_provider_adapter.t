@@ -30,6 +30,20 @@ use Test::More;
 use lib "$FindBin::Bin/..";
 require 'BlissMixerLab/GuidanceProviderAdapter.pm';
 
+my $generic_result;
+Plugins::BlissMixerLab::GuidanceProviderAdapter::score_from_provider_async(
+    [TestTrack->new('file:///seed.flac', 'aabb', 'Seed', 'Seed')],
+    [TestTrack->new('file:///candidate.flac', 'ccdd', 'Artist', 'Title')],
+    {provider_id=>'third-party'}, {valid=>1, enabled=>1, effective=>{}},
+    {native_config=>sub { return {id=>'third-party-native'} },
+     score_batch_async=>sub { my ($config, $request, $callback) = @_;
+        $callback->({valid=>1, v3_signals=>[{candidate_id=>'file:///candidate.flac',
+            channel=>'personal_rating', scope=>'global', score=>0.8, confidence=>1}]}); }},
+    sub { $generic_result = shift },
+);
+is($generic_result->{v3_signals}[0]{channel}, 'personal_rating',
+    'generic provider scoring returns opaque channels without Last.fm interpretation');
+
 is_deeply(Plugins::BlissMixerLab::GuidanceProviderAdapter::trusted_context_from_mix_request(
     '{"artist_identity_snapshot":"/trusted/identities.sqlite"}'),
     { track_identity_snapshot => '/trusted/identities.sqlite' },

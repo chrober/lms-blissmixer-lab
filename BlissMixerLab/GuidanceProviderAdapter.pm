@@ -171,6 +171,13 @@ sub lastfm_evidence_from_provider {
 
 sub lastfm_evidence_from_provider_async {
     my ($seeds, $tracks, $provider, $resolved_policy, $operations, $callback) = @_;
+    my $neutral = {valid=>0, artist_candidates=>{}, track_candidates=>{}, diagnostics=>{}};
+    return score_from_provider_async($seeds, $tracks, $provider, $resolved_policy, $operations,
+        sub { $callback->(_lastfm_evidence_from_result($_[0], $neutral)) });
+}
+
+sub score_from_provider_async {
+    my ($seeds, $tracks, $provider, $resolved_policy, $operations, $callback) = @_;
     $seeds = [] unless ref($seeds) eq 'ARRAY';
     $tracks = [] unless ref($tracks) eq 'ARRAY';
     $resolved_policy = {} unless ref($resolved_policy) eq 'HASH';
@@ -189,7 +196,7 @@ sub lastfm_evidence_from_provider_async {
     unless (ref($native_config) eq 'CODE' && ref($score_batch) eq 'CODE') { $callback->($neutral); return }
 
     my $done = 0;
-    my $finish = sub { return if $done++; $callback->(_lastfm_evidence_from_result($_[0], $neutral)) };
+    my $finish = sub { return if $done++; $callback->(ref($_[0]) eq 'HASH' ? $_[0] : $neutral) };
     eval {
         my $effective = ref($resolved_policy->{effective}) eq 'HASH'
             ? $resolved_policy->{effective} : {};
