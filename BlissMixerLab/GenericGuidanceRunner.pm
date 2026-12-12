@@ -24,7 +24,9 @@ sub run {
         my $cancel_deadline;
         my $receive = sub {
             return if $done || $delivered++;
-            $cancel_deadline->() if ref($cancel_deadline) eq 'CODE';
+            my $cancel = $cancel_deadline;
+            undef $cancel_deadline;
+            $cancel->() if ref($cancel) eq 'CODE';
             my $result = shift;
             if (ref($result) eq 'HASH' && $result->{valid}) {
                 my $profile = Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
@@ -34,11 +36,11 @@ sub run {
             $next->() if $next;
         };
         if (ref($ops->{start_deadline}) eq 'CODE') {
-            $cancel_deadline = eval { $ops->{start_deadline}->(sub { $receive->({valid=>0}) }) };
+            $cancel_deadline = eval { $ops->{start_deadline}->(sub { $receive->({valid=>0}) }, $context) };
             unless (ref($cancel_deadline) eq 'CODE') { $receive->({valid=>0}); return }
             return if $done || $delivered;
         }
-        eval { $ops->{score}->($context, $receive); 1 } or $receive->({valid=>0});
+        eval { $ops->{score}->($context, $receive, sub { !$done && !$delivered }); 1 } or $receive->({valid=>0});
     };
     $next->();
     return;

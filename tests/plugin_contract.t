@@ -1057,6 +1057,28 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
 my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     'track-match'=>{weight=>8, contributions=>[{channel=>'rating', contribution=>0.9}]},
 }};
+{
+    no warnings 'redefine';
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub { {id=>'third-party-native', spi_version=>3} };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        my ($port, $config, $request, $effective, $provider, $done) = @_;
+        $done->({valid=>1, v3_signals=>[{candidate_id=>'track-match', channel=>'rating',
+            scope=>'global', score=>1, confidence=>1}]});
+    };
+    my $profiles;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[
+            {key=>'rating_strength', guidance_channel=>'rating'}]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{rating_strength=>90}},
+        policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.9}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $profiles = shift });
+    ok($profiles->[0]{by_candidate}{'track-match'}{weight} > 1,
+        'generic discovered provider is prepared, scored and converted into candidate weighting');
+}
 is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
     'static weights', undef, 0, 0, undef, [$generic_profile],

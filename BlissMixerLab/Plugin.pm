@@ -36,6 +36,7 @@ use Plugins::BlissMixerLab::LastFmTrackSimilarity;
 use Plugins::BlissMixerLab::ListenBrainzSelection;
 use Plugins::BlissMixerLab::LocalLibrarySignals;
 use Plugins::BlissMixerLab::GuidanceProviderAdapter;
+use Plugins::BlissMixerLab::GenericGuidanceRunner;
 use Plugins::BlissMixerLab::RepeatIdentitySnapshot;
 use Plugins::BlissMixerLab::CandidateLibrarySnapshot;
 use Plugins::BlissMixerLab::LibraryPolicy;
@@ -1638,6 +1639,7 @@ sub _dstmMix {
             my $dstm_tracks = $prefs->get('dstm_tracks') || DEF_NUM_DSTM_TRACKS;
             my $lastfmContext = _lastfmGuidanceContext();
             my $listenbrainzContext = _listenbrainzGuidanceContext();
+            my $genericContexts = _genericGuidanceContexts();
             my $listenbrainzActive = $listenbrainzContext->{enabled}
                 && ($listenbrainzContext->{track_guidance} || $listenbrainzContext->{artist_level});
             my $lastfmAvailable = $lastfmContext->{enabled} ? 1 : 0;
@@ -1680,11 +1682,11 @@ sub _dstmMix {
                 $lastfmWeighting, $playCountInfluence
             );
             $poolMultiplier = 10
-                if ($lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive)
+                if ($lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive || @$genericContexts)
                 && $poolMultiplier < 10;
             my $requestCount = $dstm_tracks * $poolMultiplier;
             my $expandedSelection = $lastfmWeighting || $playCountWeighting
-                || $lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive;
+                || $lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive || @$genericContexts;
             my $shuffle = $expandedSelection ? 0 : 1;
             main::DEBUGLOG && $log->debug(sprintf(
                 'Candidate generation: strategy=%s, seeds=%d, requested=%d, selecting=%d, pool multiplier=%d, shuffle=%d, Last.fm artist mode=%s, artist probability=%d%%, artist influence=%d%%, play-count influence=%+d, Last.fm track influence=%d%%, last-played influence=%+d (horizon=%dd), library-age influence=%+d (horizon=%dd)',
@@ -1903,7 +1905,7 @@ sub _dstmMix {
                                 );
                             };
                             my $finish_selection = sub {
-                            my ($localSignals, $listenbrainzProfile) = @_;
+                            my ($localSignals, $listenbrainzProfile, $genericProfiles) = @_;
                             unless ($still_current->()) { $cb->($client, []); return }
                             if ($lastfmWeighting || $lastfmTrackGuidance) {
                                 my @lastfmArgs = (
@@ -1917,7 +1919,7 @@ sub _dstmMix {
                                     $strategy, $localSignals,
                                     $lastfmArtistStrategy eq 'bounded_influence'
                                         ? $lastfmArtistInfluence : 0,
-                                    $providerLocalSignals, $listenbrainzProfile,
+                                    $providerLocalSignals, $listenbrainzProfile, $genericProfiles,
                                 );
                                 if ($lastfmContext->{source} eq 'api_key') {
                                     _selectViaNativeLastFm(
@@ -1927,11 +1929,11 @@ sub _dstmMix {
                                 else {
                                     _selectViaLastFm(@lastfmArgs);
                                 }
-                            } elsif ($playCountWeighting || $localLibraryWeighting || $providerLocalSignals || $listenbrainzActive) {
+                            } elsif ($playCountWeighting || $localLibraryWeighting || $providerLocalSignals || $listenbrainzActive || @$genericContexts) {
                                 my $weightedUrls = _selectWeightedCandidates(
                                     \@trackObjs, $dstm_tracks, $playCountInfluence,
                                     undef, 0, undef, undef, 0, $strategy,
-                                    $localSignals, 0, $providerLocalSignals, $listenbrainzProfile,
+                                    $localSignals, 0, $providerLocalSignals, $listenbrainzProfile, $genericProfiles,
                                 );
                                 $cb->($client, $weightedUrls);
                             } else {
@@ -1942,9 +1944,15 @@ sub _dstmMix {
                                 $cb->($client, $tracks);
                             }
                             };
+                            my $with_generic = sub {
+                                my ($localSignals, $listenbrainzProfile) = @_;
+                                _runGenericGuidance($port, $genericContexts, \@seedsToUse, \@trackObjs,
+                                    Plugins::BlissMixerLab::GuidanceProviderAdapter::trusted_context_from_mix_request($jsonData),
+                                    $still_current, sub { $finish_selection->($localSignals, $listenbrainzProfile, $_[0]) });
+                            };
                             my $complete_selection = sub {
                                 my $localSignals = shift;
-                                return $finish_selection->($localSignals, undef) unless $listenbrainzActive;
+                                return $with_generic->($localSignals, undef) unless $listenbrainzActive;
                                 Plugins::BlissMixerLab::GuidanceProviderAdapter::lastfm_evidence_from_provider_async(
                                     \@seedsToUse, \@trackObjs, $listenbrainzContext->{provider}, $listenbrainzContext->{resolved},
                                     { trusted_context => {}, native_config => sub { Plugins::BlissGuidance::Discovery::native_spi_config(@_) },
@@ -1957,7 +1965,7 @@ sub _dstmMix {
                                         my $evidence = shift;
                                         my $profile = Plugins::BlissMixerLab::ListenBrainzSelection::prepare(
                                             \@trackObjs, $evidence, $listenbrainzContext);
-                                        $finish_selection->($localSignals, $profile);
+                                        $with_generic->($localSignals, $profile);
                                     },
                                 );
                             };
@@ -2067,6 +2075,68 @@ sub _scoreGuidanceThroughMixerAsync {
     )->post("http://localhost:$port/api/guidance/score", 'Content-Type'=>'application/json;charset=utf-8', to_json($payload));
 }
 
+sub _runGenericGuidance {
+    my ($port, $contexts, $seeds, $tracks, $trusted, $still_current, $callback) = @_;
+    $trusted = {} unless ref($trusted) eq 'HASH';
+    my @ids = grep { defined($_) && length($_) } map { eval { $_->url } } @$tracks;
+    Plugins::BlissMixerLab::GenericGuidanceRunner::run($contexts, \@ids, {
+        is_current=>$still_current,
+        start_deadline=>sub {
+            my ($timeout, $context) = @_;
+            my $owner = {};
+            my $timer = sub {
+                my $id = $context->{provider}{provider_id} || 'provider';
+                $id =~ s/[^A-Za-z0-9._-]/_/g;
+                $log->warn("Guidance provider $id timed out; continuing without its guidance");
+                $timeout->();
+            };
+            Slim::Utils::Timers::setTimer($owner, Time::HiRes::time() + 2, $timer);
+            return sub { Slim::Utils::Timers::killTimers($owner, $timer) };
+        },
+        score=>sub {
+            my ($context, $done, $is_live) = @_;
+            my $provider = $context->{provider};
+            my $effective = $context->{resolved}{effective} || {};
+            my $id = $provider->{provider_id} || 'provider';
+            $id =~ s/[^A-Za-z0-9._-]/_/g;
+            my $environment = eval { Plugins::BlissGuidance::Discovery::process_environment($provider, $effective, $trusted) };
+            if ($@ || ref($environment) ne 'HASH' || keys %$environment) {
+                $log->warn("Guidance provider $id requires an unsupported per-provider process environment");
+                $done->({valid=>0}); return;
+            }
+            my $received = 0;
+            Plugins::BlissGuidance::Discovery::acquire_artifacts($provider, $effective,
+                {%$trusted, source_tracks=>$seeds}, sub {
+                    return if $received++ || !$is_live->();
+                    my $acquisition = shift;
+                    unless (ref($acquisition) eq 'HASH' && $acquisition->{available} && $still_current->()) {
+                        $log->warn("Guidance provider $id could not prepare its data") if $still_current->();
+                        $done->({valid=>0}); return;
+                    }
+                    my %allowed = map { $_->{channel} => 1 } @{$context->{policies}};
+                    my %wire = %$effective;
+                    for my $control (@{$provider->{descriptor}{controls} || []}) {
+                        delete $wire{$control->{key}}
+                            if $control->{guidance_channel} && !$allowed{$control->{guidance_channel}};
+                    }
+                    Plugins::BlissMixerLab::GuidanceProviderAdapter::score_from_provider_async(
+                        $seeds, $tracks, $provider, $context->{resolved}, {
+                            trusted_context=>{%$trusted, as_of_unix_seconds=>int(time()),
+                                provider_artifacts=>$acquisition->{artifacts}},
+                            native_config=>sub { Plugins::BlissGuidance::Discovery::native_spi_config(@_) },
+                            score_batch_async=>sub { my ($config, $request, $complete) = @_;
+                                _scoreGuidanceThroughMixerAsync($port, $config, $request, \%wire, $provider, $complete) },
+                        }, sub {
+                            my $result = shift;
+                            $log->warn("Guidance provider $id failed; continuing without its guidance")
+                                unless ref($result) eq 'HASH' && $result->{valid};
+                            $done->($result);
+                        });
+                });
+        },
+    }, $callback);
+}
+
 sub _dispatchGuidanceDiagnostics {
     my ($provider, $result) = @_;
     my $events = ref($result) eq 'HASH'
@@ -2132,7 +2202,7 @@ sub _guidanceHostPayload {
 sub _selectViaNativeLastFm {
     my ($seeds, $trackObjs, $finalCount, $cb, $artistWeighting,
         $targetPercent, $playCountInfluence, $trackGuidance, $strategy,
-        $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile, $context) = @_;
+        $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile, $genericProfiles, $context) = @_;
     $artistWeighting ||= 0;
     $targetPercent ||= 0;
     $playCountInfluence ||= 0;
@@ -2222,6 +2292,7 @@ sub _selectViaNativeLastFm {
         $artistInfluence,
         $providerSignals,
         $listenbrainzProfile,
+        $genericProfiles,
     );
     $cb->($weightedUrls);
     });
@@ -2241,7 +2312,7 @@ sub _lastfmTrackNameKey {
 sub _selectViaLastFm {
     my ($seeds, $trackObjs, $finalCount, $cb, $artistWeighting,
         $targetPercent, $playCountInfluence, $trackGuidance, $strategy,
-    $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile) = @_;
+    $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile, $genericProfiles) = @_;
     $artistWeighting ||= 0;
     $targetPercent ||= 0;
     $playCountInfluence ||= 0;
@@ -2314,7 +2385,7 @@ sub _selectViaLastFm {
             $cb->(_selectWeightedCandidates(
                 $trackObjs, $finalCount, $playCountInfluence,
                 undef, 0, undef, undef, 0, $strategy, $localSignals,
-                $artistInfluence, $providerSignals, $listenbrainzProfile
+                $artistInfluence, $providerSignals, $listenbrainzProfile, $genericProfiles
             ));
             return;
         }
@@ -2339,6 +2410,7 @@ sub _selectViaLastFm {
             $artistInfluence,
             $providerSignals,
             $listenbrainzProfile,
+            $genericProfiles,
         ));
     };
 
@@ -2775,6 +2847,13 @@ sub _selectWeightedCandidates {
             $trackMatchCount, $trackGuidance,
             $playCountInfluence, $localSignals, $listenbrainzProfile,
         );
+        for my $profile (@$genericProfiles) {
+            next unless ref($profile) eq 'HASH' && ref($profile->{by_candidate}) eq 'HASH';
+            my $id = $profile->{provider_id} || 'provider';
+            $id =~ s/[^A-Za-z0-9._-]/_/g;
+            push @$details, sprintf('%s=%d/%d (bounded-influence)',
+                $id, scalar(keys %{$profile->{by_candidate}}), $poolSize);
+        }
         my $suffix = @$details ? ', ' . join(', ', @$details) : '';
         $log->info(sprintf(
             'Candidate selection: strategy=%s, pool=%d, selecting=%d%s',
