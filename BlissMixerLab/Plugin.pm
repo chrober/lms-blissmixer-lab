@@ -2131,10 +2131,12 @@ sub _runGenericGuidance {
                                 provider_artifacts=>$acquisition->{artifacts}},
                             native_config=>sub {
                                 my $config = Plugins::BlissGuidance::Discovery::native_spi_config(@_);
-                                die 'immutable resource lease lifecycle is not yet supported'
-                                    if grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
+                                if (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
                                         && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ }
-                                        @{ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : []};
+                                        @{ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : []}) {
+                                    $log->warn("Guidance provider $id unavailable: immutable resource lease lifecycle is not yet supported");
+                                    die 'immutable resource lease lifecycle is not yet supported';
+                                }
                                 return $config;
                             },
                             score_batch_async=>sub { my ($config, $request, $complete) = @_;
