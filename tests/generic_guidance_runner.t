@@ -29,4 +29,15 @@ Plugins::BlissMixerLab::GenericGuidanceRunner::run(\@contexts, ['a'], {
     score=>sub { die 'stale mix must not start another provider' }, is_current=>sub { 0 },
 }, sub { $stale = shift });
 is_deeply($stale, [], 'queue or library changes stop further scoring');
+my ($timeout, $after_timeout, @timeouts);
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([@contexts[0,2]], ['a'], {
+    is_current=>sub { 1 },
+    start_deadline=>sub { my ($cb) = @_; $timeout = $cb; return sub { push @timeouts, 'cancelled' } },
+    score=>sub { my ($context, $done) = @_; return if $context->{provider}{provider_id} eq 'first';
+        $done->({valid=>1, v3_signals=>[{candidate_id=>'a', channel=>'rating', scope=>'global', score=>1, confidence=>1}]}); },
+}, sub { $after_timeout = shift });
+ok(!defined $after_timeout, 'asynchronous provider is awaited only until its deadline');
+$timeout->();
+is(scalar @$after_timeout, 1, 'a timed-out provider does not prevent later providers from scoring');
+is(scalar @timeouts, 2, 'per-provider deadlines are cancelled after completion or timeout');
 done_testing();
