@@ -280,6 +280,23 @@ sub _validate_descriptor {
     return 'native channel mapping is missing'
         unless ref($native->{channels}) eq 'HASH' && keys %{$native->{channels}};
     my %native_channels = map { $native->{channels}->{$_} => 1 } keys %{$native->{channels}};
+    if (exists $descriptor->{presentation}) {
+        my $presentation = $descriptor->{presentation};
+        return 'presentation must be an object' unless ref($presentation) eq 'HASH';
+        for my $kind (qw(channel_labels explanations)) {
+            next unless exists $presentation->{$kind};
+            return "presentation $kind must be an object" unless ref($presentation->{$kind}) eq 'HASH';
+            for my $key (keys %{$presentation->{$kind}}) {
+                my $token = $presentation->{$kind}->{$key};
+                return "presentation $kind key is invalid"
+                    unless length($key) <= 128 && $key =~ /\S/;
+                return 'presentation channel is not declared by native_spi'
+                    if $kind eq 'channel_labels' && !$native_channels{$key};
+                return "presentation $kind token is invalid"
+                    unless defined($token) && !ref($token) && $token =~ /^[A-Z0-9_]+$/ && length($token) <= 128;
+            }
+        }
+    }
     for my $control (@$controls) {
         next unless exists $control->{guidance_channel};
         return 'control guidance_channel is not declared by native_spi'
