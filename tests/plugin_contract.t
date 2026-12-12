@@ -934,6 +934,21 @@ $Plugins::LastFmGuidance::Plugin::source = 'lastmix';
     ok(!Plugins::BlissMixerLab::Plugin::_listenbrainzGuidanceContext()->{enabled}, 'disabled ListenBrainz remains inactive');
 }
 $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{lastfm}{enabled} = 0;
+{
+    no warnings 'redefine';
+    local *Plugins::BlissGuidance::Discovery::discover = sub { return {providers=>[
+        {provider_id=>'third-party', available=>1, descriptor=>{native_spi=>{spi_version=>3}, controls=>[
+            {key=>'rating_strength', guidance_channel=>'personal_rating', guidance_policy=>'bounded_influence'}]}},
+        {provider_id=>'disabled-provider', available=>1, descriptor=>{native_spi=>{spi_version=>3}, controls=>[]}},
+    ]} };
+    local *Plugins::BlissGuidance::Policy::resolve = sub { return {valid=>1, enabled=>1, effective=>{rating_strength=>70}} };
+    local $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state} = {
+        schema_version=>1, providers=>{'third-party'=>{enabled=>1}}};
+    my $contexts = Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts();
+    is(scalar(@$contexts), 1, 'enabled third-party v3 provider is discovered without its name being known');
+    is_deeply($contexts->[0]{policies}, [{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.7}],
+        'provider control resolves to a host-owned bounded policy');
+}
 ok(!Plugins::BlissMixerLab::Plugin::_lastfmGuidanceContext()->{enabled},
     'disabling the Last.fm provider makes Lab guidance neutral');
 @Slim::Utils::PluginManager::enabled = ();

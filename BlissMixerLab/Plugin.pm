@@ -2459,6 +2459,47 @@ sub _listenbrainzGuidanceContext {
             ? 'bounded_influence' : 'target_share', provider => $provider, resolved => $resolved };
 }
 
+sub _genericGuidanceContexts {
+    my $state = $labprefs->get('guidance_provider_state');
+    $state = {schema_version=>1, providers=>{}} unless ref($state) eq 'HASH';
+    my $discovery = Plugins::BlissGuidance::Discovery::discover();
+    my @contexts;
+    for my $provider (@{$discovery->{providers} || []}) {
+        my $id = $provider->{provider_id} || next;
+        # These existing paths retain their established scoring and logging
+        # until they too are migrated to policy-driven selection.
+        next if $id eq 'lastfm' || $id eq 'listenbrainz' || $id eq 'library-signals';
+        next unless $provider->{available} && ref($provider->{descriptor}) eq 'HASH';
+        my $descriptor = $provider->{descriptor};
+        next unless ref($descriptor->{native_spi}) eq 'HASH'
+            && ($descriptor->{native_spi}{spi_version} || 0) == 3;
+        my $host = Plugins::BlissGuidance::Policy::host_state($state, $id);
+        next unless $host->{enabled};
+        my $resolved = Plugins::BlissGuidance::Policy::resolve($provider, $host, {});
+        next unless $resolved->{valid} && $resolved->{enabled};
+        my $effective = $resolved->{effective} || {};
+        my @policies;
+        for my $control (@{$descriptor->{controls} || []}) {
+            next unless ref($control) eq 'HASH' && $control->{key} && $control->{guidance_channel};
+            my $policy = $control->{guidance_policy} || 'bounded_influence';
+            if ($policy eq 'target_share_or_bounded') {
+                my $mode = $effective->{$control->{guidance_mode_key} || ''} || 'target_share';
+                $policy = $mode;
+            }
+            if ($policy ne 'bounded_influence') {
+                $log->warn("Guidance provider $id: unsupported Lab policy $policy");
+                next;
+            }
+            my $value = $effective->{$control->{key}};
+            next unless defined($value) && !ref($value) && $value =~ /^-?\d+$/
+                && $value >= -100 && $value <= 100 && $value != 0;
+            push @policies, {channel=>$control->{guidance_channel}, policy=>'bounded_influence', weight=>$value / 100};
+        }
+        push @contexts, {provider=>$provider, resolved=>$resolved, policies=>\@policies} if @policies;
+    }
+    return \@contexts;
+}
+
 sub _lastfmArtistWeightForDiagnostics {
     my ($entry, $artistInfluence) = @_;
     return 1 unless $entry;
