@@ -48,6 +48,7 @@ use lib dirname(__FILE__);
 use Plugins::BlissGuidance::Discovery;
 use Plugins::BlissGuidance::Policy;
 use Plugins::BlissGuidance::Presentation;
+use Plugins::BlissGuidance::ResourceLease;
 
 use constant DEF_NUM_DSTM_TRACKS => 5;
 use constant NUM_FOREST_SEED_TRACKS => 10;
@@ -81,6 +82,8 @@ my $initialized = 0;
 my $dstm_generation = 0;
 my $dstm_request_sequence = 0;
 my %dstm_active_requests;
+my $resourceLeases = Plugins::BlissGuidance::ResourceLease->new;
+my $resourceLeaseSerial = 0;
 my $queue_transfer_guard = Plugins::BlissMixerLab::QueueTransferGuard->new;
 my $library_transitions = Plugins::BlissMixerLab::LibraryTransition->new;
 my $library_change_registered = 0;
@@ -2063,12 +2066,13 @@ sub _guidanceHostCapabilitiesAsync {
 }
 
 sub _scoreGuidanceThroughMixerAsync {
-    my ($port, $config, $request, $policy, $provider, $cb) = @_;
+    my ($port, $config, $request, $policy, $provider, $cb, $lease_id) = @_;
     return $cb->({valid=>0, signals=>[], diagnostic=>'native mixer port is unavailable'})
         unless defined $port && $port =~ /^\d+$/ && $port > 0;
     if (ref($config) eq 'HASH' && ref($config->{resources_v3}) eq 'ARRAY'
-            && grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
-                && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ } @{$config->{resources_v3}}) {
+            && (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
+                && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ } @{$config->{resources_v3}})
+            && !$resourceLeases->matches($lease_id, $config->{resources_v3}, $config->{artifacts})) {
         return $cb->({valid=>0, signals=>[], diagnostic=>'immutable resource lease lifecycle is not yet supported'});
     }
     my $payload = _guidanceHostPayload($config, $request, $policy, $provider);
@@ -2116,6 +2120,7 @@ sub _runGenericGuidance {
                 $done->({valid=>0}); return;
             }
             my $received = 0;
+            my ($registered_lease, $lease_id);
             Plugins::BlissGuidance::Discovery::acquire_artifacts($provider, $effective,
                 {%$trusted, source_tracks=>$seeds}, sub {
                     return if $received++ || !$is_live->();
@@ -2133,19 +2138,36 @@ sub _runGenericGuidance {
                     Plugins::BlissMixerLab::GuidanceProviderAdapter::score_from_provider_async(
                         $seeds, $tracks, $provider, $context->{resolved}, {
                             trusted_context=>{%$trusted, as_of_unix_seconds=>int(time()),
-                                provider_artifacts=>$acquisition->{artifacts}},
+                                provider_artifacts=>$acquisition->{artifacts},
+                                register_resource_lease_v1=>sub {
+                                    die 'duplicate resource lease registration' if $registered_lease;
+                                    $registered_lease = shift;
+                                    return 1;
+                                }},
                             native_config=>sub {
                                 my $config = Plugins::BlissGuidance::Discovery::native_spi_config(@_);
                                 if (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
                                         && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ }
                                         @{ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : []}) {
-                                    $log->warn("Guidance provider $id unavailable: immutable resource lease lifecycle is not yet supported");
-                                    die 'immutable resource lease lifecycle is not yet supported';
+                                    my $token = 'lab-' . ++$resourceLeaseSerial;
+                                    unless ($resourceLeases->hold($token, $registered_lease,
+                                            $config->{resources_v3}, $config->{artifacts})) {
+                                        $log->warn("Guidance provider $id unavailable: a durable resource lease is required");
+                                        die 'a durable resource lease is required';
+                                    }
+                                    $lease_id = $token;
                                 }
                                 return $config;
                             },
                             score_batch_async=>sub { my ($config, $request, $complete) = @_;
-                                _scoreGuidanceThroughMixerAsync($port, $config, $request, \%wire, $provider, $complete) },
+                                _scoreGuidanceThroughMixerAsync($port, $config, $request, \%wire, $provider, sub {
+                                    my $result = shift;
+                                    if ($lease_id && ref($result) eq 'HASH'
+                                            && ($result->{response_version} || '') eq 'guidance_host_response_v1') {
+                                        $resourceLeases->settle($lease_id, $result->{reader_lifecycle_v1});
+                                    }
+                                    $complete->($result);
+                                }, $lease_id) },
                         }, sub {
                             my $result = shift;
                             $log->warn("Guidance provider $id failed; continuing without its guidance")

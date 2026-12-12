@@ -1111,6 +1111,55 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     is($score_called, 0, 'unleased snapshot is not handed to a native reader');
     is_deeply($profiles, [], 'unleased snapshot provider remains neutral');
 }
+{
+    no warnings 'redefine';
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    my $resource = {kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot',generation=>'digest'}};
+    my $released = 0;
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        my ($provider, $policy, $context) = @_;
+        $context->{register_resource_lease_v1}->({durable=>1, guard=>{}, resources=>[$resource], artifacts=>[], release=>sub { $released++ }});
+        return {id=>'third-party-native', spi_version=>3, resources=>[], artifacts=>[], resources_v3=>[$resource]};
+    };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        my ($port, $config, $request, $effective, $provider, $done) = @_;
+        $done->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'reaped', valid=>1,
+            v3_signals=>[{candidate_id=>'track-match',channel=>'rating',scope=>'global',score=>1,confidence=>1}]});
+    };
+    my $profiles;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.9}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $profiles = shift });
+    ok($profiles && @$profiles && $profiles->[0]{by_candidate}{'track-match'}{weight} > 1, 'a durably leased snapshot reaches candidate scoring');
+    is($released, 1, 'confirmed reader reap releases the provider lease');
+}
+{
+    no warnings 'redefine';
+    my ($timer, $network_reply, $released, $profiles);
+    local *Slim::Utils::Timers::setTimer = sub { $timer = $_[2] };
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    my $resource = {kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot',generation=>'digest'}};
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        $_[2]{register_resource_lease_v1}->({durable=>1, guard=>{}, resources=>[$resource], artifacts=>[], release=>sub { $released++ }});
+        return {id=>'third-party-native', spi_version=>3, resources=>[], artifacts=>[], resources_v3=>[$resource]};
+    };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub { $network_reply = $_[5] };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.9}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $profiles = shift });
+    $timer->();
+    is($released || 0, 0, 'client deadline does not release an in-flight reader lease');
+    is_deeply($profiles, [], 'timed-out guidance is neutral');
+    $network_reply->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'reaped', valid=>0});
+    is($released, 1, 'a late confirmed reap releases the retained lease');
+}
 is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
     'static weights', undef, 0, 0, undef, [$generic_profile],
@@ -1795,6 +1844,52 @@ ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
         {id=>'fixture',program=>'/fixture'}, {deadline_ms=>500}, {}, {}, sub {$result=shift});
     $http->{error}->($http,'timeout');
     ok(!$result->{valid} && $result->{diagnostic} eq 'timeout', 'timeout yields neutral failure');
+}
+{
+    no warnings 'redefine';
+    my ($http, $result, $released);
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Slim::Networking::SimpleAsyncHTTP::new = sub { $http=bless {ok=>$_[1], error=>$_[2], options=>$_[3]}, 'TestGuidanceAsyncHttp'; return $http };
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    local *Plugins::BlissMixerLab::Plugin::_dispatchGuidanceDiagnostics = sub {};
+    my $resource = {kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot',generation=>'digest'}};
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        $_[2]{register_resource_lease_v1}->({durable=>1, guard=>{}, resources=>[$resource], artifacts=>[], release=>sub { $released++ }});
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], artifacts=>[], resources_v3=>[$resource]};
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[{key=>'strength',guidance_channel=>'rating'}]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{strength=>90}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.9}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result = shift });
+    ok($http->{posted}, 'a properly leased snapshot is sent through the real native HTTP adapter');
+    is($released || 0, 0, 'lease is retained while native HTTP is in flight');
+    $http->{content}='{"response_version":"guidance_host_response_v1","reader_lifecycle_v1":"reaped","valid":true,"v3_signals":[{"candidate_id":"track-match","channel":"rating","scope":"global","score":1,"confidence":1}]}';
+    $http->{ok}->($http);
+    ok($result->[0]{by_candidate}{'track-match'}{weight} > 1, 'real HTTP adapter returns the native signal');
+    is($released, 1, 'real HTTP adapter releases lease after native reap proof');
+}
+{
+    no warnings 'redefine';
+    my ($http, $result, $released);
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Slim::Networking::SimpleAsyncHTTP::new = sub { $http=bless {ok=>$_[1], error=>$_[2], options=>$_[3]}, 'TestGuidanceAsyncHttp'; return $http };
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    my $resource = {kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot',generation=>'digest'}};
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        $_[2]{register_resource_lease_v1}->({durable=>1, guard=>{}, resources=>[$resource], artifacts=>[], release=>sub { $released++ }});
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], artifacts=>[], resources_v3=>[$resource]};
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[{key=>'strength',guidance_channel=>'rating'}]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{strength=>90}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.9}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result = shift });
+    $http->{error}->($http, 'transport disconnected');
+    is($released || 0, 0, 'HTTP transport failure does not release an unconfirmed reader lease');
+    is_deeply($result, [], 'HTTP failure leaves this provider neutral');
 }
 
 done_testing();
