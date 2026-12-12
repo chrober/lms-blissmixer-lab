@@ -1,0 +1,28 @@
+"""Deterministic third-party JSONL fixture, not a production provider."""
+import json
+import sys
+
+for line in sys.stdin:
+    request = json.loads(line)
+    kind = request['type']
+    if kind == 'describe':
+        response = {'type':'manifest', 'spi_version':3, 'protocol':'bliss-guidance-jsonl-v3',
+            'provider_id':'third-party-native', 'provider_version':'test', 'capabilities':[],
+            'channels':[{'channel':'personal_rating', 'scopes':['global'],
+                'supported_host_policies':['bounded_influence']}]}
+    elif kind == 'prepare':
+        response = {'type':'prepared', 'provider_id':'third-party-native', 'snapshot_id':'fixture', 'diagnostics':{}}
+    elif kind == 'score':
+        response = {'type':'scores', 'provider_id':'third-party-native', 'request_id':request['request_id'],
+            'diagnostics':{}, 'signals':[
+                {'candidate_id':candidate['candidate_id'], 'channel':'personal_rating', 'scope':'global',
+                 'score':1 if candidate['candidate_id'] == 'track-match' else 0, 'confidence':1,
+                 'explanations':[{'message_key':'rating.observed', 'parameters':{'stars':4}}]}
+                for candidate in request['candidates']]}
+    elif kind == 'close':
+        response = {'type':'closed', 'provider_id':'third-party-native'}
+    else:
+        raise ValueError(kind)
+    print(json.dumps(response), flush=True)
+    if kind == 'close':
+        break

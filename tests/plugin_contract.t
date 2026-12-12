@@ -890,6 +890,18 @@ $TestPrefs::values{'plugin.blissmixerlab'}{lastfm_track_guidance_percent} = 25;
 $TestPrefs::values{'plugin.blissmixerlab'}{lastfm_artist_reranking_strategy} = 'bounded_influence';
 $TestPrefs::values{'plugin.blissmixerlab'}{lastfm_artist_influence_percent} = 25;
 my $lastfm_context = Plugins::BlissMixerLab::Plugin::_lastfmGuidanceContext();
+{
+    my ($lastfm, $listenbrainz, $conflict) = Plugins::BlissMixerLab::Plugin::_resolveTargetShareConflict(
+        {enabled=>1, artist_strategy=>'target_share', artist_level=>75, track_guidance=>25},
+        {enabled=>1, artist_strategy=>'target_share', artist_level=>70, track_guidance=>40});
+    ok($conflict, 'simultaneous target-share policies are reported as a conflict');
+    is($lastfm->{artist_level} + $listenbrainz->{artist_level}, 0, 'conflicting target-share channels are neutralized');
+    is($lastfm->{track_guidance} + $listenbrainz->{track_guidance}, 65, 'independent bounded track guidance stays active');
+    (undef, undef, $conflict) = Plugins::BlissMixerLab::Plugin::_resolveTargetShareConflict(
+        {enabled=>1, artist_strategy=>'target_share', artist_level=>0},
+        {enabled=>1, artist_strategy=>'target_share', artist_level=>70});
+    ok(!$conflict, 'zero target does not occupy the target-share slot');
+}
 is($lastfm_context->{track_guidance}, 40,
     'Last.fm track guidance comes from the provider policy');
 is($lastfm_context->{artist_strategy}, 'bounded_influence',
@@ -1084,6 +1096,42 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
     'static weights', undef, 0, 0, undef, [$generic_profile],
 ), ['track-match'], 'unfamiliar bounded provider influences selection without provider-specific logic');
+SKIP: {
+    my $endpoint = $ENV{BLISS_LAB_V3_FIXTURE_URL};
+    skip 'set BLISS_LAB_V3_FIXTURE_URL and BLISS_LAB_V3_PYTHON for the real mixer fixture', 2
+        unless $endpoint && $ENV{BLISS_LAB_V3_PYTHON};
+    require HTTP::Tiny;
+    require Cwd;
+    no warnings 'redefine';
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub { {
+        id=>'third-party-native', spi_version=>3, program=>$ENV{BLISS_LAB_V3_PYTHON},
+        argv=>[Cwd::abs_path('tests/fixtures/generic-v3-provider.py')], timeout_ms=>3000,
+    } };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        my ($port, $config, $request, $effective, $provider, $done) = @_;
+        my $wire = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $provider);
+        my $response = HTTP::Tiny->new(timeout=>5, no_proxy=>['127.0.0.1'])->post($endpoint, {
+            headers=>{'content-type'=>'application/json'}, content=>JSON::PP::encode_json($wire),
+        });
+        my $result = $response->{success} ? eval { JSON::PP::decode_json($response->{content}) } : undef;
+        $done->($result || {valid=>0});
+    };
+    my $profiles;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[
+            {key=>'rating_strength', guidance_channel=>'personal_rating'}]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{rating_strength=>90}},
+        policies=>[{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.9}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $profiles = shift });
+    ok($profiles && @$profiles && $profiles->[0]{by_candidate}{'track-match'}{weight} > 1,
+        'real mixer executes a third-party v3 provider and returns a boosted candidate');
+    is($profiles->[0]{by_candidate}{'track-match'}{contributions}[0]{explanations}[0]{message_key},
+        'rating.observed', 'real mixer preserves the third-party structured explanation');
+}
 {
     local $TestLog::DEBUG_ENABLED = 1;
     local @TestLog::DEBUG_LINES;

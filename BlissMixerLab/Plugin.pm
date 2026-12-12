@@ -1640,6 +1640,11 @@ sub _dstmMix {
             my $dstm_tracks = $prefs->get('dstm_tracks') || DEF_NUM_DSTM_TRACKS;
             my $lastfmContext = _lastfmGuidanceContext();
             my $listenbrainzContext = _listenbrainzGuidanceContext();
+            my $targetConflict;
+            ($lastfmContext, $listenbrainzContext, $targetConflict) =
+                _resolveTargetShareConflict($lastfmContext, $listenbrainzContext);
+            $log->warn('Multiple target-share guidance policies are active; their artist adjustments are disabled for this mix. Select target share for only one provider.')
+                if $targetConflict;
             my $genericContexts = _genericGuidanceContexts();
             my $listenbrainzActive = $listenbrainzContext->{enabled}
                 && ($listenbrainzContext->{track_guidance} || $listenbrainzContext->{artist_level});
@@ -2460,6 +2465,18 @@ sub _databaseRefreshAction {
         if !$analysisRunning
         && ($refreshDeferred || $knownSignature ne $currentSignature);
     return 'none';
+}
+
+sub _resolveTargetShareConflict {
+    my ($left, $right) = @_;
+    $left = {} unless ref($left) eq 'HASH';
+    $right = {} unless ref($right) eq 'HASH';
+    my $conflict = $left->{enabled} && $right->{enabled}
+        && ($left->{artist_strategy} || '') eq 'target_share'
+        && ($right->{artist_strategy} || '') eq 'target_share'
+        && ($left->{artist_level} || 0) > 0 && ($right->{artist_level} || 0) > 0;
+    return ($left, $right, 0) unless $conflict;
+    return ({%$left, artist_level=>0}, {%$right, artist_level=>0}, 1);
 }
 
 sub _lastfmGuidanceContext {
