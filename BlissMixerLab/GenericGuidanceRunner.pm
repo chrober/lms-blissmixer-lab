@@ -31,6 +31,9 @@ sub run {
             if (ref($result) eq 'HASH' && $result->{valid}) {
                 my $profile = Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
                     $context->{provider}{provider_id}, $candidate_ids, $context->{policies}, $result);
+                my $descriptor = $context->{provider}{descriptor};
+                $profile->{presentation} = $descriptor->{presentation}
+                    if ref($descriptor) eq 'HASH' && ref($descriptor->{presentation}) eq 'HASH';
                 push @profiles, $profile if keys %{$profile->{by_candidate}};
             }
             $next->() if $next;

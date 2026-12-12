@@ -24,6 +24,15 @@ Plugins::BlissMixerLab::GenericGuidanceRunner::run(\@contexts, ['a'], {
 is_deeply(\@called, [qw(first failing second)], 'providers are scored once and a failure does not stop others');
 is(scalar @$answer, 2, 'successful provider profiles are retained');
 is($callbacks, 1, 'completion is delivered once despite duplicate provider callbacks');
+my $metadata_context = [{provider=>{provider_id=>'custom', descriptor=>{presentation=>{
+    channel_labels=>{rating=>'RATING_LABEL'}}}}, resolved=>{effective=>{}},
+    policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}]}];
+my $presented;
+Plugins::BlissMixerLab::GenericGuidanceRunner::run($metadata_context, ['a'], {
+    score=>sub { $_[1]->({valid=>1, v3_signals=>[{candidate_id=>'a', channel=>'rating', scope=>'global', score=>1, confidence=>1}]}) },
+}, sub { $presented = shift });
+is($presented->[0]{presentation}{channel_labels}{rating}, 'RATING_LABEL',
+    'provider presentation metadata follows scored candidates for logging');
 my $stale;
 Plugins::BlissMixerLab::GenericGuidanceRunner::run(\@contexts, ['a'], {
     score=>sub { die 'stale mix must not start another provider' }, is_current=>sub { 0 },

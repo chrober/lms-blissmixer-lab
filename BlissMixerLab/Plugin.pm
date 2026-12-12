@@ -47,6 +47,7 @@ use Plugins::BlissMixerLab::MaterialLoader;
 use lib dirname(__FILE__);
 use Plugins::BlissGuidance::Discovery;
 use Plugins::BlissGuidance::Policy;
+use Plugins::BlissGuidance::Presentation;
 
 use constant DEF_NUM_DSTM_TRACKS => 5;
 use constant NUM_FOREST_SEED_TRACKS => 10;
@@ -2767,7 +2768,8 @@ sub _selectWeightedCandidates {
             my $candidate = $profile->{by_candidate}{$url};
             next unless ref($candidate) eq 'HASH' && defined($candidate->{weight});
             $weight *= $candidate->{weight};
-            push @{$entry->{generic_guidance}}, {provider_id=>$profile->{provider_id}, %$candidate};
+            push @{$entry->{generic_guidance}}, {provider_id=>$profile->{provider_id},
+                presentation=>$profile->{presentation}, %$candidate};
         }
         $weight *= Plugins::BlissMixerLab::ListenBrainzSelection::weight(
             $listenbrainzProfile, $track, $entry,
@@ -2888,10 +2890,16 @@ sub _selectWeightedCandidates {
                 for my $generic (@{ref($entry->{generic_guidance}) eq 'ARRAY' ? $entry->{generic_guidance} : []}) {
                     my $id = $generic->{provider_id} || 'provider';
                     $id =~ s/[^A-Za-z0-9._-]/_/g;
+                    my $metadata = $generic->{presentation};
+                    my $translate = sub { Slim::Utils::Strings::string($_[0]) };
                     my @contributions = map {
-                        my $channel = $_->{channel} || 'channel';
-                        $channel =~ s/[^A-Za-z0-9._-]/_/g;
-                        sprintf('%s=%+.3f', $channel, $_->{contribution})
+                        my $channel = Plugins::BlissGuidance::Presentation::channel_label(
+                            $metadata, $_->{channel} || 'channel', $translate);
+                        my @explanations = grep { length $_ } map {
+                            Plugins::BlissGuidance::Presentation::explanation($metadata, $_, $translate)
+                        } @{ref($_->{explanations}) eq 'ARRAY' ? $_->{explanations} : []};
+                        sprintf('%s=%+.3f%s', $channel, $_->{contribution},
+                            @explanations ? ' (' . join('; ', @explanations) . ')' : '');
                     } @{$generic->{contributions} || []};
                     $log->debug(sprintf('    Guidance %s: %s; weight=%.3f',
                         $id, join(', ', @contributions), $generic->{weight}));

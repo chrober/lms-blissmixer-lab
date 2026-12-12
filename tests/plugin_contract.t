@@ -1055,8 +1055,9 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     'static weights', undef, 0, 0, $lb_profile,
 ), ['track-match'], 'ListenBrainz artist evidence influences final Lab selection');
 my $generic_profile = {provider_id=>'third-party', by_candidate=>{
-    'track-match'=>{weight=>8, contributions=>[{channel=>'rating', contribution=>0.9}]},
-}};
+    'track-match'=>{weight=>8, contributions=>[{channel=>'rating', contribution=>0.9,
+        explanations=>[{message_key=>'rating.observed', parameters=>{stars=>4}}]}]},
+}, presentation=>{channel_labels=>{rating=>'RATING_LABEL'}, explanations=>{'rating.observed'=>'RATING_MESSAGE'}}};
 {
     no warnings 'redefine';
     local *Slim::Utils::Timers::setTimer = sub {};
@@ -1086,11 +1087,13 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
 {
     local $TestLog::DEBUG_ENABLED = 1;
     local @TestLog::DEBUG_LINES;
+    no warnings 'redefine';
+    local *Slim::Utils::Strings::string = sub { return {RATING_LABEL=>'Personal rating', RATING_MESSAGE=>'Rated %{stars} stars'}->{$_[0]} };
     Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
         \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
         'static weights', undef, 0, 0, undef, [$generic_profile]);
-    ok(scalar(grep { /Guidance third-party: rating=\+0\.900; weight=8\.000/ } @TestLog::DEBUG_LINES),
-        'generic provider and contribution are visible in debug output');
+    ok(scalar(grep { /Guidance third-party: Personal rating=\+0\.900 \(Rated 4 stars\); weight=8\.000/ } @TestLog::DEBUG_LINES),
+        'generic provider, localized channel and explanation are visible in debug output');
 }
 is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 },
