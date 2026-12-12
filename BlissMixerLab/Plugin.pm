@@ -2066,6 +2066,11 @@ sub _scoreGuidanceThroughMixerAsync {
     my ($port, $config, $request, $policy, $provider, $cb) = @_;
     return $cb->({valid=>0, signals=>[], diagnostic=>'native mixer port is unavailable'})
         unless defined $port && $port =~ /^\d+$/ && $port > 0;
+    if (ref($config) eq 'HASH' && ref($config->{resources_v3}) eq 'ARRAY'
+            && grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
+                && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ } @{$config->{resources_v3}}) {
+        return $cb->({valid=>0, signals=>[], diagnostic=>'immutable resource lease lifecycle is not yet supported'});
+    }
     my $payload = _guidanceHostPayload($config, $request, $policy, $provider);
     my $timeout = ($payload->{deadline_ms} / 1000) + 1;
     Slim::Networking::SimpleAsyncHTTP->new(

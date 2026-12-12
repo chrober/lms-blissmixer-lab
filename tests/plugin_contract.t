@@ -1546,6 +1546,14 @@ my $native_guidance_payload = Plugins::BlissMixerLab::Plugin::_guidanceHostPaylo
     },
     { playcount_influence => -80 },
 );
+my $blocked_resource_result;
+eval { Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync(12001, {
+    id=>'third-party', resources_v3=>[{kind=>'features', path=>'/trusted/features', access=>'read_only',
+        consistency=>{kind=>'snapshot',generation=>'digest'}}],
+}, {}, {}, {}, sub { $blocked_resource_result = shift }); 1 };
+ok(defined($blocked_resource_result) && !$blocked_resource_result->{valid}
+    && $blocked_resource_result->{diagnostic} =~ /lease/,
+    'all native score paths fail closed for an immutable resource without a reader lease');
 is($native_guidance_payload->{request_version}, 'guidance_host_request_v1',
     'Lab identifies the native guidance-host request version');
 is($native_guidance_payload->{provider}{provider_id}, 'library-signals-guidance',
