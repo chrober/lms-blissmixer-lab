@@ -1,0 +1,27 @@
+use strict;
+use warnings;
+use Test::More;
+require './BlissMixerLab/GenericGuidanceSelection.pm';
+
+my $policy = [{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.5}];
+my $result = {valid=>1, v3_signals=>[
+    {candidate_id=>'a', channel=>'personal_rating', scope=>'global', score=>0.8, confidence=>0.5,
+        explanations=>[{message_key=>'rating.observed', parameters=>{stars=>4}}]},
+    {candidate_id=>'b', channel=>'personal_rating', scope=>'global', score=>-0.8, confidence=>1},
+    {candidate_id=>'intruder', channel=>'personal_rating', scope=>'global', score=>1, confidence=>1},
+    {candidate_id=>'a', channel=>'unselected', scope=>'global', score=>1, confidence=>1},
+]};
+my $profile = Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
+    'third-party', ['a','b','c'], $policy, $result);
+cmp_ok(abs($profile->{by_candidate}{a}{weight} - 10 ** 0.2), '<', 1e-10,
+    'positive bounded evidence boosts the admitted candidate');
+cmp_ok(abs($profile->{by_candidate}{b}{weight} - 10 ** -0.4), '<', 1e-10,
+    'negative evidence lowers the admitted candidate weight');
+ok(!exists $profile->{by_candidate}{c}, 'missing evidence remains neutral');
+ok(!exists $profile->{by_candidate}{intruder}, 'provider cannot add an ineligible candidate');
+is($profile->{by_candidate}{a}{contributions}[0]{explanations}[0]{message_key}, 'rating.observed',
+    'structured provider explanation is retained for reporting');
+is_deeply(Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
+    'third-party', ['a'], $policy, {valid=>0}), {provider_id=>'third-party', by_candidate=>{}},
+    'failed provider is neutral');
+done_testing();
