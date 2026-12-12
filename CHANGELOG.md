@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.11.9
 
 - Fall back to LastMix's current-library DSTM when Bliss cannot add tracks, if
   LastMix is enabled. Recheck candidate membership and player context before
   adding tracks; LastMix applies its own selection rules.
+- Update the plugin icon.
 
 ## 0.11.8
 
