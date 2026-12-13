@@ -39,6 +39,32 @@ switches with a two-second delay produced no new lock, which is not proof of
 safety under load or multiple clients. A two-second, coalesced Lab refresh is
 currently deployed as a **timing-based mitigation**, not a verified fix.
 
+On 13 December 2026, the Pi logged the same failure at 14:12:00 and
+14:13:35 during normal use, with the two-second delay still installed. Both
+stacks show a Material `home-extra` album query yielding while iterating its
+SQLite result; a scheduled Material `set-lib` totals update then called the
+virtual-library playlist query, whose `DROP TABLE IF EXISTS
+library_playlists_<library_id>` failed. This is stronger evidence that the
+delay does not eliminate the conflict, but does not identify which client
+issued `set-lib` or prove which active statement held the lock.
+
+At inspection, both Lab Material/player synchronization directions were
+enabled and Material's own **Set player's library** option was disabled. Lab
+can therefore contribute library changes and home refreshes, but neither
+backtrace contains a Lab DSTM call and the server-side conflict can also occur
+independently of Lab. Lab mixes completed around the failures; the log does not
+show database corruption.
+
+**Reproduction to investigate:** With a populated virtual library and Material
+home album lists enabled, arrange for a player-library change (`set-lib`) and a
+home-page album refresh to overlap. Exercise multiple open clients and rapid
+library/player switches, including the deployed two-second Lab delay. Capture
+the SQL and both request/timer sequences, and repeat with Lab synchronization
+disabled to distinguish a contributing Lab trigger from the underlying Lyrion
+conflict. This is a suspected timing-dependent reproduction, not a guaranteed
+sequence from the 13 December logs; identify the active statement before
+claiming a definitive lock owner.
+
 ### Work to complete
 
 - **Lyrion:** Investigate replacing the per-library temporary-table drop and
