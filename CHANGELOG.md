@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.10
+
+- Retain WARN as the default plugin log level.
+
 ## 0.11.9
 
 - Fall back to LastMix's current-library DSTM when Bliss cannot add tracks, if
