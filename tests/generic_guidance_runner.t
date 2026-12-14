@@ -24,6 +24,45 @@ Plugins::BlissMixerLab::GenericGuidanceRunner::run(\@contexts, ['a'], {
 is_deeply(\@called, [qw(first failing second)], 'providers are scored once and a failure does not stop others');
 is(scalar @$answer, 2, 'successful provider profiles are retained');
 is($callbacks, 1, 'completion is delivered once despite duplicate provider callbacks');
+my ($active_only, $with_observation, $observations);
+my $active_context = {provider=>{provider_id=>'active'},
+    policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}]};
+my $observer_context = {provider=>{provider_id=>'observer'}, mode=>'observe',
+    policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0}]};
+my $score_fixture = sub {
+    my ($context, $done) = @_;
+    $done->({valid=>1, diagnostics=>{state=>'ok'}, v3_signals=>[
+        {candidate_id=>'a', channel=>'rating', scope=>'global', score=>0.8, confidence=>1},
+        {candidate_id=>'outside', channel=>'rating', scope=>'global', score=>1, confidence=>1},
+    ]});
+};
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([$active_context], ['a'], {score=>$score_fixture},
+    sub { $active_only=shift });
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([$active_context, $observer_context], ['a'], {score=>$score_fixture},
+    sub { ($with_observation, $observations)=@_ });
+is_deeply($with_observation, $active_only, 'observed signals do not alter active selection profiles');
+is($observations->[0]{provider_id}, 'observer', 'observation identifies the scored provider');
+is($observations->[0]{by_candidate}{a}{contributions}[0]{score}, 0.8,
+    'observation returns the actual validated nonzero signal');
+ok(!exists $observations->[0]{by_candidate}{outside}, 'observation excludes non-admitted candidates');
+is($observations->[0]{diagnostics}{state}, 'ok', 'observation retains provider diagnostics separately');
+my ($observer_only_profiles, $observer_only_results);
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([$observer_context], ['a'], {score=>$score_fixture},
+    sub { ($observer_only_profiles, $observer_only_results)=@_ });
+is_deeply($observer_only_profiles, [], 'an observer alone produces no selection profile');
+is($observer_only_results->[0]{by_candidate}{a}{contributions}[0]{score}, 0.8,
+    'an observer alone still produces its signal');
+my ($failure_profiles, $failure_observations);
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([$observer_context, $active_context], ['a'], {
+    score=>sub { my ($context, $done)=@_; $context->{mode} ? $done->({valid=>0}) : $score_fixture->($context, $done) },
+}, sub { ($failure_profiles, $failure_observations)=@_ });
+is_deeply($failure_profiles, $active_only, 'a failed observer does not disable active guidance');
+is_deeply($failure_observations, [], 'a failed observer does not fabricate observations');
+srand(9127);
+my $expected_random = rand();
+srand(9127);
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([$observer_context], ['a'], {score=>$score_fixture}, sub {});
+is(rand(), $expected_random, 'observation processing does not consume selection random numbers');
 my $metadata_context = [{provider=>{provider_id=>'custom', descriptor=>{presentation=>{
     channel_labels=>{rating=>'RATING_LABEL'}}}}, resolved=>{effective=>{}},
     policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}]}];

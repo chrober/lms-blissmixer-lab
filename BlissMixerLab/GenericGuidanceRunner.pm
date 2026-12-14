@@ -7,7 +7,7 @@ sub run {
     my ($contexts, $candidate_ids, $ops, $callback) = @_;
     $contexts = [] unless ref($contexts) eq 'ARRAY';
     $ops = {} unless ref($ops) eq 'HASH';
-    my @profiles;
+    my (@profiles, @observations);
     my ($index, $done) = (0, 0);
     my $next;
     $next = sub {
@@ -16,7 +16,7 @@ sub run {
         if (!$current || $index >= @$contexts || ref($ops->{score}) ne 'CODE') {
             $done = 1;
             undef $next;
-            $callback->($current ? \@profiles : []);
+            $callback->($current ? \@profiles : [], $current ? \@observations : []);
             return;
         }
         my $context = $contexts->[$index++];
@@ -34,7 +34,15 @@ sub run {
                 my $descriptor = $context->{provider}{descriptor};
                 $profile->{presentation} = $descriptor->{presentation}
                     if ref($descriptor) eq 'HASH' && ref($descriptor->{presentation}) eq 'HASH';
-                push @profiles, $profile if keys %{$profile->{by_candidate}};
+                # The second completion value is diagnostic only and must never
+                # enter the selection profiles returned as the first value.
+                if (($context->{mode} || '') eq 'observe') {
+                    $profile->{diagnostics} = $result->{diagnostics}
+                        if ref($result->{diagnostics}) eq 'HASH';
+                    push @observations, $profile;
+                } else {
+                    push @profiles, $profile if keys %{$profile->{by_candidate}};
+                }
             }
             $next->() if $next;
         };
