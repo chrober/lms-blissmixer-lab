@@ -143,6 +143,22 @@ older provider without that optional diagnostic produces no additional line.
 An enabled-provider failure continues through the existing neutral-factor path
 and preserves a valid Bliss selection.
 
+## Generic SPI v3 job context
+
+For Lab's generic v3 selection path, provider environment discovery, artifact
+acquisition and native configuration receive a trusted per-mix context before
+resources are prepared. `job_id` identifies the mix; `candidates` and `anchors`
+contain frozen native identities, and `candidate_tracks` and `anchor_tracks`
+bind those IDs and LMS URL-MD5s to the original Lyrion track objects.
+`selected_channels` describes the host-selected policies and weights. Track
+objects are live host references, not immutable or serialized resources.
+
+The host retains its own frozen identities and sends those to native scoring;
+providers cannot expand the eligible pool by modifying their context copy.
+Incomplete or duplicate candidate identities make generic guidance neutral for
+the mix. This is a Lab-side handoff; passive observation, other host paths and
+cross-host end-to-end verification are separate work.
+
 ## Migration and cleanup status
 
 `BlissMixerLab::LocalLibrarySignals` and Lab's direct local-signal wiring are

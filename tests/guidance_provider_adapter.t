@@ -30,6 +30,55 @@ use Test::More;
 use lib "$FindBin::Bin/..";
 require 'BlissMixerLab/GuidanceProviderAdapter.pm';
 
+my $handoff_seed = TestTrack->new('file:///seed.flac', 'aabb', 'Seed', 'Seed');
+my $handoff_track = TestTrack->new('file:///candidate.flac', 'ccdd', 'Artist', 'Title');
+my $handoff = Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context(
+    [$handoff_seed], [$handoff_track], [{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.5}]);
+my ($factory_context, $wire_request);
+Plugins::BlissMixerLab::GuidanceProviderAdapter::score_from_provider_async(
+    [$handoff_seed], [$handoff_track], {provider_id=>'third-party'},
+    {valid=>1, enabled=>1, effective=>{}},
+    {job_context=>$handoff, native_config=>sub { $factory_context=$_[2]; return {id=>'third-party'} },
+     score_batch_async=>sub { my ($config, $request, $callback) = @_; $wire_request=$request; $callback->({valid=>1}) }},
+    sub {});
+ok($handoff->{job_id} && $handoff->{job_id} ne 'blissmixerlab', 'each mix has a specific job identity');
+is($factory_context->{job_id}, $wire_request->{job_id}, 'factory sees the same job ID as the native request');
+is_deeply($factory_context->{candidates}, $wire_request->{candidates}, 'factory sees the exact native candidate identities');
+is_deeply($factory_context->{anchors}, $wire_request->{anchors}, 'factory sees the exact native anchor identities');
+is($factory_context->{candidate_tracks}[0]{track}, $handoff_track, 'candidate identity is bound to the original track');
+is($factory_context->{anchor_tracks}[0]{track}, $handoff_seed, 'anchor identity is bound to the original track');
+is($factory_context->{candidate_tracks}[0]{lms_urlmd5}, 'ccdd', 'candidate binding exposes its LMS URL-MD5');
+is($factory_context->{anchor_tracks}[0]{lms_urlmd5}, 'aabb', 'anchor binding exposes its LMS URL-MD5');
+is($factory_context->{selected_channels}[0]{channel}, 'personal_rating', 'factory sees selected guidance policies');
+my $second_handoff = Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context([], [], []);
+isnt($second_handoff->{job_id}, $handoff->{job_id}, 'concurrent mixes receive distinct job identities');
+my $mutation_track = TestTrack->new('file:///original.flac', '1234', 'Artist', 'Title');
+my $mutation_job = Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context([], [$mutation_track], []);
+my $mutated_request;
+Plugins::BlissMixerLab::GuidanceProviderAdapter::score_from_provider_async(
+    [], [$mutation_track], {provider_id=>'third-party'}, {valid=>1, enabled=>1, effective=>{}},
+    {job_context=>$mutation_job, native_config=>sub {
+        $_[2]{candidates}[0]{candidate_id} = 'file:///substituted.flac';
+        $mutation_track->{url} = 'file:///changed.flac';
+        return {id=>'third-party'};
+     }, score_batch_async=>sub { my ($config, $request, $callback) = @_; $mutated_request=$request; $callback->({valid=>1}) }},
+    sub {});
+is($mutated_request->{candidates}[0]{candidate_id}, 'file:///original.flac',
+    'provider and live track mutations cannot replace the frozen native candidate');
+my $missing_hash = TestTrack->new('file:///missing.flac', undef, 'Artist', 'Title');
+ok(!eval { Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context([], [$missing_hash], [], {strict=>1}); 1 },
+    'strict handoff rejects a candidate without an LMS identity instead of dropping it');
+ok(!eval { Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context([], [$handoff_track, $handoff_track], [], {strict=>1}); 1 },
+    'strict handoff rejects ambiguous duplicate candidate IDs');
+ok(!eval { Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context([$missing_hash], [$handoff_track], [], {strict=>1}); 1 },
+    'strict handoff rejects an anchor without an LMS identity');
+my $other_seed = TestTrack->new('file:///other.flac', 'eeff', 'Other', 'Other');
+my $multi_job = Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context(
+    [$handoff_seed, $other_seed], [$handoff_track], [], {strict=>1});
+is_deeply([map { $_->{anchor_id} } @{$multi_job->{anchors}}], ['seed-1', 'seed-2'],
+    'multiple anchors retain their distinct host IDs and order');
+is($multi_job->{anchor_tracks}[1]{track}, $other_seed, 'second anchor binds to its original track');
+
 my $generic_result;
 Plugins::BlissMixerLab::GuidanceProviderAdapter::score_from_provider_async(
     [TestTrack->new('file:///seed.flac', 'aabb', 'Seed', 'Seed')],

@@ -7,6 +7,54 @@ use Digest::SHA qw(sha256_hex);
 use File::Temp ();
 use File::Spec;
 use JSON::PP qw(encode_json decode_json);
+use Time::HiRes ();
+
+my $job_serial = 0;
+
+sub build_job_context {
+    my ($seeds, $tracks, $policies, $options) = @_;
+    $seeds = [] unless ref($seeds) eq 'ARRAY';
+    $tracks = [] unless ref($tracks) eq 'ARRAY';
+    my $strict = ref($options) eq 'HASH' && $options->{strict};
+    my (@anchors, @anchor_tracks, @candidates, @candidate_tracks);
+    for my $index (0 .. $#$seeds) {
+        my $identity = _candidate_for_track($seeds->[$index]);
+        die 'anchor lacks a trusted LMS identity' if $strict && (!$identity || !$identity->{lms_urlmd5});
+        next unless $identity;
+        my $id = 'seed-' . ($index + 1);
+        push @anchors, { anchor_id => $id, %$identity };
+        push @anchor_tracks, { anchor_id => $id, candidate_id => $identity->{candidate_id},
+            lms_urlmd5 => $identity->{lms_urlmd5}, track => $seeds->[$index] };
+    }
+    my %seen;
+    for my $track (@$tracks) {
+        my $identity = _candidate_for_track($track);
+        die 'candidate lacks a trusted LMS identity' if $strict && (!$identity || !$identity->{lms_urlmd5});
+        next unless $identity;
+        die 'duplicate candidate identity' if $strict && $seen{$identity->{candidate_id}}++;
+        push @candidates, $identity;
+        push @candidate_tracks, { candidate_id => $identity->{candidate_id},
+            lms_urlmd5 => $identity->{lms_urlmd5}, track => $track };
+    }
+    return {
+        job_id => join('-', 'lab', $$, int(Time::HiRes::time() * 1000000), ++$job_serial),
+        anchors => \@anchors, candidates => \@candidates,
+        anchor_tracks => \@anchor_tracks, candidate_tracks => \@candidate_tracks,
+        selected_channels => ref($policies) eq 'ARRAY' ? $policies : [],
+    };
+}
+
+sub provider_job_context {
+    my ($job, $policies) = @_;
+    return {
+        job_id => $job->{job_id},
+        anchors => decode_json(encode_json($job->{anchors})),
+        candidates => decode_json(encode_json($job->{candidates})),
+        anchor_tracks => [map { +{%$_} } @{$job->{anchor_tracks}}],
+        candidate_tracks => [map { +{%$_} } @{$job->{candidate_tracks}}],
+        selected_channels => decode_json(encode_json(ref($policies) eq 'ARRAY' ? $policies : $job->{selected_channels})),
+    };
+}
 
 sub mix_context_is_current {
     my ($stamp, $library, $read_stamp, $read_library) = @_;
@@ -200,31 +248,26 @@ sub score_from_provider_async {
     eval {
         my $effective = ref($resolved_policy->{effective}) eq 'HASH'
             ? $resolved_policy->{effective} : {};
+        my $job = ref($operations->{job_context}) eq 'HASH' ? $operations->{job_context}
+            : build_job_context($seeds, $tracks, []);
         my $trusted_context = ref($operations->{trusted_context}) eq 'HASH'
             ? $operations->{trusted_context} : {};
-        my $config = $native_config->($provider, $effective, $trusted_context);
-        my @anchors;
-        my @context_ids;
-        for my $index (0 .. $#$seeds) {
-            my $candidate = _candidate_for_track($seeds->[$index]);
-            next unless $candidate;
-            my $anchor_id = 'seed-' . ($index + 1);
-            push @context_ids, $anchor_id;
-            push @anchors, { anchor_id => $anchor_id, %$candidate };
-        }
-        my @candidates = grep { defined $_ }
-            map { _candidate_for_track($_) } @$tracks;
+        my $factory_context = ref($operations->{job_context}) eq 'HASH'
+            ? {%$trusted_context, %{provider_job_context($job, $operations->{selected_channels})}}
+            : $trusted_context;
+        my $config = $native_config->($provider, $effective, $factory_context);
+        my $wire = provider_job_context($job, $operations->{selected_channels});
         $score_batch->($config, {
-            job_id => 'blissmixerlab',
+            job_id => ref($operations->{job_context}) eq 'HASH' ? $job->{job_id} : 'blissmixerlab',
             request_id => 'dstm-candidate-pool',
             context => {
                 scope => 'global',
                 left_anchor_id => undef,
                 right_anchor_id => undef,
-                context_track_ids => \@context_ids,
+                context_track_ids => [map { $_->{anchor_id} } @{$wire->{anchors}}],
             },
-            anchors => \@anchors,
-            candidates => \@candidates,
+            anchors => $wire->{anchors},
+            candidates => $wire->{candidates},
         }, $finish);
         1;
     } or $finish->(undef);

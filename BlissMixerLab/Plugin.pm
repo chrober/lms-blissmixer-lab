@@ -2092,8 +2092,14 @@ sub _scoreGuidanceThroughMixerAsync {
 
 sub _runGenericGuidance {
     my ($port, $contexts, $seeds, $tracks, $trusted, $still_current, $callback) = @_;
+    unless (ref($contexts) eq 'ARRAY' && @$contexts) { $callback->([]); return }
     $trusted = {} unless ref($trusted) eq 'HASH';
-    my @ids = grep { defined($_) && length($_) } map { eval { $_->url } } @$tracks;
+    my $job = eval { Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context($seeds, $tracks, [], {strict=>1}) };
+    unless ($job) {
+        $log->warn('Cannot prepare generic guidance: incomplete or ambiguous track identities');
+        $callback->([]); return;
+    }
+    my @ids = map { $_->{candidate_id} } @{$job->{candidates}};
     Plugins::BlissMixerLab::GenericGuidanceRunner::run($contexts, \@ids, {
         is_current=>$still_current,
         start_deadline=>sub {
@@ -2114,7 +2120,8 @@ sub _runGenericGuidance {
             my $effective = $context->{resolved}{effective} || {};
             my $id = $provider->{provider_id} || 'provider';
             $id =~ s/[^A-Za-z0-9._-]/_/g;
-            my $environment = eval { Plugins::BlissGuidance::Discovery::process_environment($provider, $effective, $trusted) };
+            my $environment = eval { Plugins::BlissGuidance::Discovery::process_environment($provider, $effective,
+                {%$trusted, %{Plugins::BlissMixerLab::GuidanceProviderAdapter::provider_job_context($job, $context->{policies})}}) };
             if ($@ || ref($environment) ne 'HASH' || keys %$environment) {
                 $log->warn("Guidance provider $id requires an unsupported per-provider process environment");
                 $done->({valid=>0}); return;
@@ -2122,7 +2129,8 @@ sub _runGenericGuidance {
             my $received = 0;
             my ($registered_lease, $lease_id);
             Plugins::BlissGuidance::Discovery::acquire_artifacts($provider, $effective,
-                {%$trusted, source_tracks=>$seeds}, sub {
+                {%$trusted, source_tracks=>$seeds,
+                    %{Plugins::BlissMixerLab::GuidanceProviderAdapter::provider_job_context($job, $context->{policies})}}, sub {
                     return if $received++ || !$is_live->();
                     my $acquisition = shift;
                     unless (ref($acquisition) eq 'HASH' && $acquisition->{available} && $still_current->()) {
@@ -2137,6 +2145,7 @@ sub _runGenericGuidance {
                     }
                     Plugins::BlissMixerLab::GuidanceProviderAdapter::score_from_provider_async(
                         $seeds, $tracks, $provider, $context->{resolved}, {
+                            job_context=>$job, selected_channels=>$context->{policies},
                             trusted_context=>{%$trusted, as_of_unix_seconds=>int(time()),
                                 provider_artifacts=>$acquisition->{artifacts},
                                 register_resource_lease_v1=>sub {

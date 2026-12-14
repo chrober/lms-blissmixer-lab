@@ -313,6 +313,7 @@ BEGIN {
         }, $class;
     }
     sub url { return $_[0]->{url} }
+    sub urlmd5 { require Digest::MD5; return Digest::MD5::md5_hex($_[0]->{url}) }
     sub playcount { return $_[0]->{playcount} }
     sub artistName { return $_[0]->{artist} }
     sub title { return $_[0]->{title} }
@@ -1072,13 +1073,38 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
 }, presentation=>{channel_labels=>{rating=>'RATING_LABEL'}, explanations=>{'rating.observed'=>'RATING_MESSAGE'}}};
 {
     no warnings 'redefine';
+    my $built = 0;
+    local *Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context = sub { $built++; die 'unexpected' };
+    my $result;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [], [], [], {}, sub { 1 }, sub { $result=shift });
+    is($built, 0, 'disabled generic guidance does not prepare a job context');
+    is_deeply($result, [], 'disabled generic guidance remains neutral');
+}
+{
+    package TestTrackWithoutIdentity;
+    sub url { 'file:///missing.flac' }
+}
+{
+    no warnings 'redefine';
+    my $acquired = 0;
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $acquired++ };
+    my $result;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{provider=>{provider_id=>'third-party'}}], [],
+        [bless({}, 'TestTrackWithoutIdentity')], {}, sub { 1 }, sub { $result=shift });
+    is($acquired, 0, 'incomplete identities never reach provider acquisition');
+    is_deeply($result, [], 'incomplete identities disable generic guidance without blocking the mix');
+}
+{
+    no warnings 'redefine';
     local *Slim::Utils::Timers::setTimer = sub {};
     local *Slim::Utils::Timers::killTimers = sub {};
     local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
-    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
-    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub { {id=>'third-party-native', spi_version=>3} };
+    my ($acquisition_context, $factory_context, $native_request);
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $acquisition_context=$_[2]; $_[3]->({available=>1, artifacts=>[]}) };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub { $factory_context=$_[2]; {id=>'third-party-native', spi_version=>3} };
     local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
         my ($port, $config, $request, $effective, $provider, $done) = @_;
+        $native_request=$request;
         $done->({valid=>1, v3_signals=>[{candidate_id=>'track-match', channel=>'rating',
             scope=>'global', score=>1, confidence=>1}]});
     };
@@ -1091,6 +1117,11 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $profiles = shift });
     ok($profiles->[0]{by_candidate}{'track-match'}{weight} > 1,
         'generic discovered provider is prepared, scored and converted into candidate weighting');
+    ok($acquisition_context->{job_id}, 'acquisition receives the job identity before preparation');
+    is($acquisition_context->{job_id}, $native_request->{job_id}, 'acquisition and native scoring use the same job identity');
+    is_deeply($acquisition_context->{candidates}, $native_request->{candidates}, 'acquisition sees the actual candidate cohort');
+    is_deeply($factory_context->{anchors}, $native_request->{anchors}, 'factory sees the native anchor identities');
+    is($acquisition_context->{selected_channels}[0]{channel}, 'rating', 'acquisition sees the selected policy');
 }
 {
     no warnings 'redefine';
