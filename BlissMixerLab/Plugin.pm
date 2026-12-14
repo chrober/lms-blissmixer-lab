@@ -263,6 +263,7 @@ sub initPlugin {
         library_age_influence => 0,
         library_age_horizon_days => 365,
         guidance_provider_state => { schema_version => 1, providers => {} },
+        guidance_observation_providers => {},
         triplets_backup_path => ''
     });
     unless ($library_change_registered) {
@@ -1649,6 +1650,7 @@ sub _dstmMix {
             $log->warn('Multiple target-share guidance policies are active; their artist adjustments are disabled for this mix. Select target share for only one provider.')
                 if $targetConflict;
             my $genericContexts = _genericGuidanceContexts();
+            my $hasActiveGenericGuidance = _hasActiveGenericGuidance($genericContexts);
             my $listenbrainzActive = $listenbrainzContext->{enabled}
                 && ($listenbrainzContext->{track_guidance} || $listenbrainzContext->{artist_level});
             my $lastfmAvailable = $lastfmContext->{enabled} ? 1 : 0;
@@ -1691,11 +1693,11 @@ sub _dstmMix {
                 $lastfmWeighting, $playCountInfluence
             );
             $poolMultiplier = 10
-                if ($lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive || @$genericContexts)
+                if ($lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive || $hasActiveGenericGuidance)
                 && $poolMultiplier < 10;
             my $requestCount = $dstm_tracks * $poolMultiplier;
             my $expandedSelection = $lastfmWeighting || $playCountWeighting
-                || $lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive || @$genericContexts;
+                || $lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive || $hasActiveGenericGuidance;
             my $shuffle = $expandedSelection ? 0 : 1;
             main::DEBUGLOG && $log->debug(sprintf(
                 'Candidate generation: strategy=%s, seeds=%d, requested=%d, selecting=%d, pool multiplier=%d, shuffle=%d, Last.fm artist mode=%s, artist probability=%d%%, artist influence=%d%%, play-count influence=%+d, Last.fm track influence=%d%%, last-played influence=%+d (horizon=%dd), library-age influence=%+d (horizon=%dd)',
@@ -1938,7 +1940,7 @@ sub _dstmMix {
                                 else {
                                     _selectViaLastFm(@lastfmArgs);
                                 }
-                            } elsif ($playCountWeighting || $localLibraryWeighting || $providerLocalSignals || $listenbrainzActive || @$genericContexts) {
+                            } elsif ($playCountWeighting || $localLibraryWeighting || $providerLocalSignals || $listenbrainzActive || $hasActiveGenericGuidance) {
                                 my $weightedUrls = _selectWeightedCandidates(
                                     \@trackObjs, $dstm_tracks, $playCountInfluence,
                                     undef, 0, undef, undef, 0, $strategy,
@@ -2146,6 +2148,7 @@ sub _runGenericGuidance {
                     Plugins::BlissMixerLab::GuidanceProviderAdapter::score_from_provider_async(
                         $seeds, $tracks, $provider, $context->{resolved}, {
                             job_context=>$job, selected_channels=>$context->{policies},
+                            observe=>($context->{mode} || '') eq 'observe' ? 1 : 0,
                             trusted_context=>{%$trusted, as_of_unix_seconds=>int(time()),
                                 provider_artifacts=>$acquisition->{artifacts},
                                 register_resource_lease_v1=>sub {
@@ -2185,7 +2188,26 @@ sub _runGenericGuidance {
                         });
                 });
         },
-    }, $callback);
+    }, sub {
+        my ($profiles, $observations) = @_;
+        if (main::DEBUGLOG && ref($observations) eq 'ARRAY') {
+            for my $observation (@$observations) {
+                my $provider = $observation->{provider_id} || 'provider';
+                $provider =~ s/[^A-Za-z0-9._-]/_/g;
+                for my $candidate (sort keys %{$observation->{by_candidate} || {}}) {
+                    my $label = substr($candidate, 0, 240);
+                    $label =~ s/[\x00-\x1f\x7f]/_/g;
+                    for my $signal (@{$observation->{by_candidate}{$candidate}{contributions} || []}) {
+                        my $channel = $signal->{channel};
+                        $channel =~ s/[^A-Za-z0-9._-]/_/g;
+                        $log->debug(sprintf('Guidance observation: provider=%s candidate=%s channel=%s score=%.3f confidence=%.3f',
+                            $provider, $label, $channel, $signal->{score}, $signal->{confidence}));
+                    }
+                }
+            }
+        }
+        $callback->($profiles);
+    });
 }
 
 sub _dispatchGuidanceDiagnostics {
@@ -2218,7 +2240,8 @@ sub _guidanceHostPayload {
     if (($config->{spi_version} || 0) == 3) {
         my $controls = ref($provider) eq 'HASH' && ref($provider->{descriptor}) eq 'HASH'
             && ref($provider->{descriptor}{controls}) eq 'ARRAY' ? $provider->{descriptor}{controls} : [];
-        $wirePolicy{selected_channels} = [map {
+        $wirePolicy{selected_channels} = ref($request->{observation_channels}) eq 'ARRAY'
+            ? $request->{observation_channels} : [map {
             +{ channel => $_->{guidance_channel}, policy => 'bounded_influence',
                 weight => (0 + $wirePolicy{$_->{key}}) / 100 }
         } grep {
@@ -2595,9 +2618,17 @@ sub _listenbrainzGuidanceContext {
             ? 'bounded_influence' : 'target_share', provider => $provider, resolved => $resolved };
 }
 
+sub _hasActiveGenericGuidance {
+    my $contexts = shift;
+    return 0 unless ref($contexts) eq 'ARRAY';
+    return scalar grep { ref($_) eq 'HASH' && ($_->{mode} || '') ne 'observe' } @$contexts;
+}
+
 sub _genericGuidanceContexts {
     my $state = $labprefs->get('guidance_provider_state');
     $state = {schema_version=>1, providers=>{}} unless ref($state) eq 'HASH';
+    my $observers = $labprefs->get('guidance_observation_providers');
+    $observers = {} unless ref($observers) eq 'HASH';
     my $discovery = Plugins::BlissGuidance::Discovery::discover();
     my @contexts;
     for my $provider (@{$discovery->{providers} || []}) {
@@ -2614,6 +2645,7 @@ sub _genericGuidanceContexts {
         my $resolved = Plugins::BlissGuidance::Policy::resolve($provider, $host, {});
         next unless $resolved->{valid} && $resolved->{enabled};
         my $effective = $resolved->{effective} || {};
+        my $observe = $observers->{$id} ? 1 : 0;
         my @policies;
         for my $control (@{$descriptor->{controls} || []}) {
             next unless ref($control) eq 'HASH' && $control->{key} && $control->{guidance_channel};
@@ -2628,10 +2660,11 @@ sub _genericGuidanceContexts {
             }
             my $value = $effective->{$control->{key}};
             next unless defined($value) && !ref($value) && $value =~ /^-?\d+$/
-                && $value >= -100 && $value <= 100 && $value != 0;
-            push @policies, {channel=>$control->{guidance_channel}, policy=>'bounded_influence', weight=>$value / 100};
+                && $value >= -100 && $value <= 100 && ($value != 0 || $observe);
+            push @policies, {channel=>$control->{guidance_channel}, policy=>'bounded_influence', weight=>$observe ? 0 : $value / 100};
         }
-        push @contexts, {provider=>$provider, resolved=>$resolved, policies=>\@policies} if @policies;
+        push @contexts, {provider=>$provider, resolved=>$resolved, policies=>\@policies,
+            ($observe ? (mode=>'observe') : ())} if @policies;
     }
     return \@contexts;
 }

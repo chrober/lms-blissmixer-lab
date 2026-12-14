@@ -159,6 +159,18 @@ Incomplete or duplicate candidate identities make generic guidance neutral for
 the mix. This is a Lab-side handoff; passive observation, other host paths and
 cross-host end-to-end verification are separate work.
 
+For development, Lab's `guidance_observation_providers` preference is a map
+from provider ID to a true value. It applies only to enabled generic v3
+providers; it does not enable a provider. Their selected supported channels
+are sent with zero weight, including when their influence setting is zero.
+Validated global observations are emitted at debug level with provider,
+candidate, channel, score and confidence; existing selection log lines remain
+unchanged. An observer does not request a larger candidate pool or contribute a
+selection profile. There is currently no settings-page control, and this path
+has not yet been verified end-to-end with a live native provider. In
+particular, isolation from side effects in provider Perl code and deterministic
+selection under all asynchronous timing conditions remain to be verified.
+
 ## Migration and cleanup status
 
 `BlissMixerLab::LocalLibrarySignals` and Lab's direct local-signal wiring are

@@ -260,6 +260,7 @@ sub score_from_provider_async {
         $score_batch->($config, {
             job_id => ref($operations->{job_context}) eq 'HASH' ? $job->{job_id} : 'blissmixerlab',
             request_id => 'dstm-candidate-pool',
+            ($operations->{observe} ? (observation_channels => $wire->{selected_channels}) : ()),
             context => {
                 scope => 'global',
                 left_anchor_id => undef,

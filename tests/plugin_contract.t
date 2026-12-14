@@ -962,6 +962,31 @@ $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{l
     is_deeply($contexts->[0]{policies}, [{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.7}],
         'provider control resolves to a host-owned bounded policy');
 }
+{
+    no warnings 'redefine';
+    local *Plugins::BlissGuidance::Discovery::discover = sub { return {providers=>[
+        {provider_id=>'third-party', available=>1, descriptor=>{native_spi=>{spi_version=>3}, controls=>[
+            {key=>'rating_strength', guidance_channel=>'personal_rating', guidance_policy=>'bounded_influence'}]}}]} };
+    local *Plugins::BlissGuidance::Policy::resolve = sub { return {valid=>1, enabled=>1, effective=>{rating_strength=>0}} };
+    local $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state} = {
+        schema_version=>1, providers=>{'third-party'=>{enabled=>1}}};
+    local $TestPrefs::values{'plugin.blissmixerlab'}{guidance_observation_providers} = {'third-party'=>1};
+    my $contexts = Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts();
+    is($contexts->[0]{mode}, 'observe', 'explicitly selected provider is in observation mode');
+    is_deeply($contexts->[0]{policies}, [{channel=>'personal_rating', policy=>'bounded_influence', weight=>0}],
+        'observation retains selected channels even at zero influence');
+    my $payload = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload({spi_version=>3},
+        {observation_channels=>$contexts->[0]{policies}}, {rating_strength=>0}, $contexts->[0]{provider});
+    is_deeply($payload->{policy}{selected_channels}, $contexts->[0]{policies},
+        'zero-weight observed channels reach the native host');
+    $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{'third-party'}{enabled}=0;
+    is_deeply(Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts(), [],
+        'observation does not enable a disabled provider');
+    ok(!Plugins::BlissMixerLab::Plugin::_hasActiveGenericGuidance([{mode=>'observe'}]),
+        'observation alone does not request an expanded candidate pool');
+    ok(Plugins::BlissMixerLab::Plugin::_hasActiveGenericGuidance([{mode=>'observe'}, {}]),
+        'active guidance still requests an expanded candidate pool');
+}
 ok(!Plugins::BlissMixerLab::Plugin::_lastfmGuidanceContext()->{enabled},
     'disabling the Last.fm provider makes Lab guidance neutral');
 @Slim::Utils::PluginManager::enabled = ();
@@ -1071,6 +1096,45 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     'track-match'=>{weight=>8, contributions=>[{channel=>'rating', contribution=>0.9,
         explanations=>[{message_key=>'rating.observed', parameters=>{stars=>4}}]}]},
 }, presentation=>{channel_labels=>{rating=>'RATING_LABEL'}, explanations=>{'rating.observed'=>'RATING_MESSAGE'}}};
+{
+    no warnings 'redefine';
+    local $TestLog::DEBUG_ENABLED = 1;
+    local @TestLog::DEBUG_LINES;
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub { {id=>'third-party-native', spi_version=>3} };
+    my $wire;
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        my ($port, $config, $request, $effective, $provider, $done) = @_;
+        $wire = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $provider);
+        $done->({valid=>1, v3_signals=>[{candidate_id=>'track-match', channel=>'rating',
+            scope=>'global', score=>0.8, confidence=>1}]});
+    };
+    my $profiles;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{mode=>'observe',
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[
+            {key=>'rating_strength', guidance_channel=>'rating'}]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{rating_strength=>0}},
+        policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $profiles = shift });
+    is_deeply($profiles, [], 'observed native signals do not enter selection');
+    is($wire->{policy}{selected_channels}[0]{weight}, 0, 'observer sends a zero-weight native channel');
+    ok(scalar(grep { /Guidance observation:.*third-party.*rating.*0\.800/ } @TestLog::DEBUG_LINES),
+        'validated observed provider signals reach debug diagnostics');
+    my $mixed;
+    my $provider = {provider_id=>'third-party', available=>1, descriptor=>{controls=>[
+        {key=>'rating_strength', guidance_channel=>'rating'}]}};
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [
+        {mode=>'observe', provider=>$provider, resolved=>{valid=>1, enabled=>1, effective=>{rating_strength=>0}},
+            policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0}]},
+        {provider=>$provider, resolved=>{valid=>1, enabled=>1, effective=>{rating_strength=>80}},
+            policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.8}]},
+    ], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $mixed = shift });
+    is(scalar(@$mixed), 1, 'an observer does not create an extra profile beside active guidance');
+    ok($mixed->[0]{by_candidate}{'track-match'}{weight} > 1, 'active guidance still influences selection alongside an observer');
+}
 {
     no warnings 'redefine';
     my $built = 0;
