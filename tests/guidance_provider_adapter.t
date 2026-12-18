@@ -560,4 +560,31 @@ my $listenbrainz_evidence = Plugins::BlissMixerLab::GuidanceProviderAdapter::_la
 );
 is($listenbrainz_evidence->{artist_candidates}{'artist-match'}, 0.8, 'ListenBrainz artist evidence is retained');
 is($listenbrainz_evidence->{track_candidates}{'track-match'}, 0.6, 'ListenBrainz track evidence is retained');
+
+my $scientific_evidence = Plugins::BlissMixerLab::GuidanceProviderAdapter::_lastfm_evidence_from_result(
+    decode_json('{"valid":1,"signals":[{"candidate_id":"a","channel":"lastfm_artist","score":1e-8},{"candidate_id":"b","channel":"listenbrainz_track","score":2e-8}]}'),
+    { valid => 0 },
+);
+cmp_ok($scientific_evidence->{artist_candidates}{a} || 0, '==', 1e-8,
+    'Last.fm scientific-notation score is retained');
+cmp_ok($scientific_evidence->{track_candidates}{b} || 0, '==', 2e-8,
+    'ListenBrainz scientific-notation score is retained');
+
+my $scientific_profile = Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_signals(
+    [$handoff_track], {playcount_influence => 80},
+    decode_json('[{"candidate_id":"file:///candidate.flac","channel":"playcount","score":-1e-8}]'), 123,
+);
+ok(exists $scientific_profile->{by_url}{'file:///candidate.flac'}{playcount_signal},
+    'Library Signals scientific-notation score is retained');
+my $trace_profile = Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_native_result(
+    [$handoff_track], {playcount_influence => 80}, decode_json(<<'JSON'), 123,
+{"valid":1,"signals":[],"selection_trace":{"trace_version":"selection_trace_v1","candidates":[{"candidate_id":"file:///candidate.flac","guidance":[{"channel":"album_playcount","contribution":1e-8,"observation":{"guidance_family_v1":"listening_playcount"}}]}]}}
+JSON
+);
+cmp_ok($trace_profile->{by_url}{'file:///candidate.flac'}{aggregate_guidance}{album_playcount}{contribution} || 0,
+    '==', 1e-8, 'scientific-notation family contributions survive the native trace');
+for my $invalid ('NaN', 'Inf', '1e', '1x', [], undef) {
+    ok(!Plugins::BlissMixerLab::GuidanceProviderAdapter::_is_numeric_score($invalid),
+        'invalid score is rejected');
+}
 done_testing();

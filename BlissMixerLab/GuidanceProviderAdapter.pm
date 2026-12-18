@@ -288,7 +288,7 @@ sub _lastfm_evidence_from_result {
         my $channel = $signal->{channel};
         my $score = $signal->{score};
         next unless defined $candidate_id && length $candidate_id;
-        next unless defined $score && $score =~ /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+        next unless _is_numeric_score($score);
         $score = _bounded_positive_score($score);
         next unless $score > 0;
         if (($channel || '') eq 'lastfm_artist' || ($channel || '') eq 'listenbrainz_artist') {
@@ -347,7 +347,7 @@ sub profile_from_native_result {
                 next unless ref($item) eq 'HASH' && ref($item->{observation}) eq 'HASH';
                 my $family = $item->{observation}->{guidance_family_v1} || '';
                 next unless $family eq 'listening_playcount' || $family eq 'listening_last_played';
-                next unless defined $item->{contribution} && $item->{contribution} =~ /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
+                next unless _is_numeric_score($item->{contribution});
                 $families{$family} += _bounded_score($item->{contribution});
                 my $channel = $item->{channel} || '';
                 if ($channel =~ /^(?:album|artist)_(?:playcount|last_played)$/) {
@@ -404,7 +404,7 @@ sub profile_from_signals {
         my $channel = $signal->{channel};
         next unless defined $candidate_id && length $candidate_id;
         next unless defined $channel && $channel =~ /^(?:playcount|last_played|library_age|album_playcount|artist_playcount|album_last_played|artist_last_played)$/;
-        next unless defined $signal->{score} && $signal->{score} =~ /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
+        next unless _is_numeric_score($signal->{score});
         $by_id{$candidate_id}{$channel} = {
             score => _bounded_score($signal->{score}),
             confidence => defined($signal->{confidence}) ? _bounded_confidence($signal->{confidence}) : 1,
@@ -544,6 +544,12 @@ sub _bounded_score {
     $value = -1 if $value < -1;
     $value = 1 if $value > 1;
     return $value;
+}
+
+sub _is_numeric_score {
+    my ($value) = @_;
+    return defined($value) && !ref($value)
+        && $value =~ /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/;
 }
 
 sub _bounded_positive_score {
