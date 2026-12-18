@@ -1092,6 +1092,21 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
     'static weights', undef, 0, 0, $lb_profile,
 ), ['track-match'], 'ListenBrainz artist evidence influences final Lab selection');
+{
+    local $TestLog::DEBUG_ENABLED = 1;
+    local @TestLog::DEBUG_LINES;
+    my $library_profile = {active=>1, by_url=>{
+        'track-match'=>{playcount=>1, playcount_weight=>2, combined_weight=>2},
+        'unmatched'=>{playcount=>5, playcount_weight=>1, combined_weight=>1},
+    }};
+    my $selected = Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, -80, {artist=>1}, 0, sub { 0.5 }, undef, 0,
+        'static weights', $library_profile, 50, 1, $lb_profile,
+    );
+    is_deeply($selected, ['track-match'], 'all three provider profiles can influence one Lab selection');
+    ok(scalar(grep { /Diagnostics:.*playcount=2\.000.*Last\.fm-artist=3\.162.*ListenBrainz-artist=6\.310/ } @TestLog::DEBUG_LINES),
+        'the existing diagnostics show each provider factor in the combined selection');
+}
 my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     'track-match'=>{weight=>8, contributions=>[{channel=>'rating', contribution=>0.9,
         explanations=>[{message_key=>'rating.observed', parameters=>{stars=>4}}]}]},
