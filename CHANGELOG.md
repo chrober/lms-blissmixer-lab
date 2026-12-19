@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.10
+
+- Retain WARN as the default plugin log level.
+
+## 0.11.9
+
+- Fall back to LastMix's current-library DSTM when Bliss cannot add tracks, if
+  LastMix is enabled. Recheck candidate membership and player context before
+  adding tracks; LastMix applies its own selection rules.
+- Update the plugin icon.
+
 ## 0.11.8
 
 - Support ListenBrainz guidance for DSTM candidate selection and diagnostics.

@@ -472,6 +472,117 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
 }
 
 {
+    no warnings qw(redefine once);
+    my $handler = $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1];
+    my ($library, $pending, @delivered, @timers) = ('christmas');
+    my $client = TestDstmClient->new;
+    $client->{id} = 'fallback-test-player';
+    @Slim::Player::Playlist::tracks = ('bandcamp-stream');
+    local $INC{'Plugins/LastMix/DontStopTheMusic.pm'} = __FILE__;
+    local *Slim::Utils::PluginManager::isEnabled = sub { 1 };
+    local *Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id = sub { $library };
+    local *Plugins::BlissMixerLab::Plugin::_dstmMix = sub { $_[1]->($_[0], [], 'no_candidates') };
+    local *Slim::Plugin::DontStopTheMusic::Plugin::deDupePlaylist = sub { $_[2] };
+    local *Slim::Utils::Timers::setTimer = sub { push @timers, [@_] };
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::LastMix::DontStopTheMusic::currentLibraryViewOnlyPlease = sub { $pending = $_[1] };
+    local *Plugins::BlissMixerLab::Plugin::_validateLastMixCandidates = sub {
+        my ($tracks, $scope) = @_;
+        return [grep { $_ eq 'in-library' && $scope eq 'christmas' } @$tracks];
+    };
+    $handler->($client, sub { push @delivered, $_[1] });
+    ok($pending, 'an empty Bliss mix starts LastMix current-library fallback');
+    if ($pending) {
+        $pending->($client, ['in-library', 'outside-library']);
+        is_deeply($delivered[0], ['in-library'], 'only validated fallback candidates reach DSTM');
+        $pending->($client, ['in-library']);
+        is(scalar @delivered, 1, 'a duplicate fallback callback cannot add tracks twice');
+    } else {
+        fail('only validated fallback candidates reach DSTM');
+        fail('a duplicate fallback callback cannot add tracks twice');
+    }
+    $pending = undef; @delivered = (); @timers = ();
+    $client->_pluginData->{DontStopTheMusic}{active} = 1;
+    $handler->($client, sub { push @delivered, $_[1] });
+    if ($pending) {
+        $library = 'jazz';
+        $pending->($client, ['in-library']);
+        is(scalar @delivered, 0, 'a changed library prevents stale fallback results from being added');
+        is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'a stale fallback releases the DSTM guard');
+    } else {
+        fail('a changed library prevents stale fallback results from being added');
+        fail('a stale fallback releases the DSTM guard');
+    }
+    $library = 'christmas'; $pending = undef; @delivered = ();
+    $client->_pluginData->{DontStopTheMusic}{active} = 1;
+    $handler->($client, sub { push @delivered, $_[1] });
+    if ($pending) {
+        @Slim::Player::Playlist::tracks = ('changed-during-lastmix');
+        $pending->($client, ['in-library']);
+        is(scalar @delivered, 0, 'a changed queue prevents stale fallback results from being added');
+        is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'a stale fallback queue releases the DSTM guard');
+        @Slim::Player::Playlist::tracks = ('bandcamp-stream');
+    } else {
+        fail('a changed queue prevents stale fallback results from being added');
+        fail('a stale fallback queue releases the DSTM guard');
+    }
+    $library = 'christmas'; $pending = undef; @delivered = (); @timers = ();
+    $client->_pluginData->{DontStopTheMusic}{active} = 1;
+    $handler->($client, sub { push @delivered, $_[1] });
+    if ($pending && @timers) {
+        my $timeout = $timers[-1][2];
+        $timeout->();
+        is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'a timed-out fallback releases the DSTM guard');
+        $pending->($client, ['in-library']);
+        is(scalar @delivered, 0, 'a fallback response arriving after timeout cannot add tracks');
+    } else {
+        fail('a timed-out fallback releases the DSTM guard');
+        fail('a fallback response arriving after timeout cannot add tracks');
+    }
+    $pending = undef; @delivered = ();
+    $client->_pluginData->{DontStopTheMusic}{active} = 1;
+    {
+        local *Slim::Utils::PluginManager::isEnabled = sub { 0 };
+        $handler->($client, sub { push @delivered, $_[1] });
+        ok(!$pending, 'LastMix is not invoked when its plugin is disabled');
+        is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'missing LastMix releases the DSTM guard');
+        is(scalar @delivered, 0, 'missing LastMix cannot trigger Random Play');
+    }
+    $pending = undef; @delivered = ();
+    $client->_pluginData->{DontStopTheMusic}{active} = 1;
+    {
+        local *Plugins::BlissMixerLab::Plugin::_validateLastMixCandidates = sub { die 'database unavailable' };
+        $handler->($client, sub { push @delivered, $_[1] });
+        if ($pending) {
+            $pending->($client, ['in-library']);
+            is(scalar @delivered, 0, 'a membership lookup failure never adds unverified fallback tracks');
+            is($client->_pluginData->{DontStopTheMusic}{active}, 0, 'a membership lookup failure releases the DSTM guard');
+        } else {
+            fail('a membership lookup failure never adds unverified fallback tracks');
+            fail('a membership lookup failure releases the DSTM guard');
+        }
+    }
+}
+
+{
+    no warnings qw(redefine once);
+    require DBI;
+    my $db = DBI->connect('dbi:SQLite:dbname=:memory:', '', '', { RaiseError => 1, PrintError => 0 });
+    $db->do('CREATE TABLE tracks (id INTEGER PRIMARY KEY, url TEXT, audio INTEGER, remote INTEGER)');
+    $db->do('CREATE TABLE library_track (library TEXT, track INTEGER)');
+    $db->do(q{INSERT INTO tracks VALUES (1, 'file:///in.mp3', 1, 0), (2, 'file:///out.mp3', 1, 0), (3, 'file:///not-audio', 0, 0), (4, 'https://remote', 1, 1)});
+    $db->do(q{INSERT INTO library_track VALUES ('christmas', 1), ('christmas', 3), ('christmas', 4)});
+    local *Slim::Schema::dbh = sub { $db };
+    is_deeply(Plugins::BlissMixerLab::Plugin::_validateLastMixCandidates(
+        ['file:///in.mp3', 'file:///out.mp3', 'file:///not-audio', 'https://remote', 'file:///missing'], 'christmas'),
+        ['file:///in.mp3'], 'fallback validation admits only local audio in the captured library');
+    is_deeply(Plugins::BlissMixerLab::Plugin::_validateLastMixCandidates(
+        ['file:///in.mp3', 'file:///out.mp3', 'https://remote'], ''),
+        ['file:///in.mp3', 'file:///out.mp3'], 'all-library fallback still admits only local audio');
+    $db->disconnect;
+}
+
+{
     no warnings 'redefine';
     my ($rechecks, @timers) = (0);
     local *Slim::Utils::Timers::setTimer = sub { push @timers, [@_] };

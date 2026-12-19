@@ -184,6 +184,27 @@ sub _sameDstmQueue {
     return 1;
 }
 
+# LastMix's library-view handler returns local URLs. Recheck them against the
+# captured scope because its asynchronous lookup may outlive a library change.
+sub _validateLastMixCandidates {
+    my ($tracks, $library) = @_;
+    return [] unless ref($tracks) eq 'ARRAY' && defined $library;
+    my $sql = 'SELECT 1 FROM tracks WHERE url = ? AND audio = 1 AND COALESCE(remote, 0) = 0';
+    $sql .= ' AND EXISTS (SELECT 1 FROM library_track WHERE library = ? AND track = tracks.id)'
+        if length $library;
+    my $sth = Slim::Schema->dbh->prepare($sql) or die 'Cannot prepare fallback membership check';
+    my @valid;
+    for my $url (@$tracks) {
+        next unless defined($url) && !ref($url) && $url =~ m{^file:}i;
+        $sth->execute($url, (length($library) ? ($library) : ()))
+            or die 'Cannot check fallback track membership';
+        my ($found) = $sth->fetchrow_array;
+        $sth->finish;
+        push @valid, $url if $found;
+    }
+    return \@valid;
+}
+
 sub _queueTransferHeld {
     my ($client) = @_;
     my @players = ($client);
@@ -354,10 +375,13 @@ sub postinitPlugin {
             my $library = eval { Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id($client) };
             $library_transitions->observe($client->id, $library) if defined $library;
             my $transition_generation = $library_transitions->generation($client->id);
-            my $safe_callback = sub {
+            my ($safe_callback, $fallback_timer);
+            my $fallback_started = 0;
+            $safe_callback = sub {
                 my ($callback_client, $tracks) = @_;
                 return unless ($dstm_active_requests{$key} || 0) == $token;
-                delete $dstm_active_requests{$key};
+                Slim::Utils::Timers::killTimers($callback_client, $fallback_timer) if $fallback_timer;
+                $fallback_timer = undef;
                 my $current_queue = eval { _dstmQueueSnapshot($callback_client) };
                 my $current_library = eval { Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id($callback_client) };
                 my $current_handler = Slim::Plugin::DontStopTheMusic::Plugin->getHandler($callback_client);
@@ -369,6 +393,7 @@ sub postinitPlugin {
                     || $library_transitions->generation($callback_client->id) != $transition_generation
                     || (defined $library && (!defined $current_library || $current_library ne $library))
                     || !_sameDstmQueue($queue, $current_queue)) {
+                    delete $dstm_active_requests{$key};
                     $log->warn('DSTM request became stale; leaving the player queue unchanged');
                     # pluginData() uses the caller's namespace; this guard belongs to DSTM.
                     my $dstm_data = $callback_client->_pluginData->{DontStopTheMusic};
@@ -380,8 +405,44 @@ sub postinitPlugin {
                     }
                     return;
                 }
+                $tracks = [] unless ref($tracks) eq 'ARRAY';
                 my $new_tracks = Slim::Plugin::DontStopTheMusic::Plugin->deDupePlaylist($callback_client, $tracks);
+                if ($fallback_started && $new_tracks && @$new_tracks) {
+                    my $valid = eval { _validateLastMixCandidates($new_tracks, $library) };
+                    if ($@ || ref($valid) ne 'ARRAY') {
+                        $log->warn('Could not validate LastMix fallback candidates; leaving the player queue unchanged');
+                        $valid = [];
+                    }
+                    $new_tracks = $valid;
+                }
                 if (!$new_tracks || !@$new_tracks) {
+                    if (!$fallback_started && defined($library) && ref($queue) eq 'ARRAY'
+                        && Slim::Utils::PluginManager->isEnabled('Plugins::LastMix::Plugin')
+                        && $INC{'Plugins/LastMix/DontStopTheMusic.pm'}
+                        && Plugins::LastMix::DontStopTheMusic->can('currentLibraryViewOnlyPlease')) {
+                        $fallback_started = 1;
+                        $log->info('No new Bliss tracks available; trying LastMix in the current player library');
+                        $log->info('LastMix fallback uses LastMix selection rules, not Bliss genre or repeat filters');
+                        my $callback = $safe_callback;
+                        $fallback_timer = sub {
+                            $log->warn('LastMix fallback timed out; leaving the player queue unchanged');
+                            $callback->($callback_client, []);
+                        };
+                        Slim::Utils::Timers::setTimer($callback_client, Time::HiRes::time() + 30, $fallback_timer);
+                        my $started = eval {
+                            Plugins::LastMix::DontStopTheMusic::currentLibraryViewOnlyPlease($callback_client, $callback);
+                            1;
+                        };
+                        unless ($started) {
+                            $log->warn('LastMix fallback could not start; leaving the player queue unchanged');
+                            $callback->($callback_client, []);
+                        }
+                        return;
+                    }
+                    delete $dstm_active_requests{$key};
+                    $log->warn($fallback_started
+                        ? 'LastMix fallback returned no usable tracks'
+                        : 'LastMix fallback unavailable or player library could not be verified');
                     $log->warn('No new Bliss tracks available; leaving the player queue unchanged');
                     # pluginData() chooses its namespace from the caller. The
                     # in-flight guard belongs to DSTM, not BlissMixerLab.
@@ -390,13 +451,14 @@ sub postinitPlugin {
                     $dstm_data->{active} = 0;
                     return;
                 }
+                delete $dstm_active_requests{$key};
                 $cb->($callback_client, $new_tracks);
                 $library_transitions->success($callback_client->id, $library, $transition_generation)
                     if defined $library;
             };
+            my $finish_callback = $safe_callback;
+            weaken($safe_callback);
             my $filter_genres = $prefs->get('filter_genres') || 0;
-            my $transition_retry = $library_transitions->should_retry($client->id, $library,
-                $labprefs->get('library_transition_genre_retry'), $filter_genres, 0);
             my $first_callback = sub {
                 my ($callback_client, $tracks, $reason) = @_;
                 my $current_library = eval { Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id($callback_client) };
@@ -413,12 +475,12 @@ sub postinitPlugin {
                     && $library_transitions->should_retry($callback_client->id, $library,
                         $labprefs->get('library_transition_genre_retry'), $filter_genres, 0)) {
                     $log->info('DSTM library changed; retrying empty mix without seed-derived genre filtering');
-                    _dstmMix($callback_client, $safe_callback, 0, 0, 1);
+                    _dstmMix($callback_client, $finish_callback, 0, 0, 1);
                     return;
                 }
-                $safe_callback->($callback_client, $tracks);
+                $finish_callback->($callback_client, $tracks);
             };
-            _dstmMix($client, $first_callback, $filter_genres, 0, $transition_retry);
+            _dstmMix($client, $first_callback, $filter_genres, 0, 1);
         };
         Slim::Plugin::DontStopTheMusic::Plugin->registerHandler('BLISSMIXERLAB_DSTM', $handler);
         weaken($handler);
@@ -1577,7 +1639,7 @@ sub _dstmMix {
         }
 
         $lastMixerStart = 0;
-        _guardedMixerNotAvailable($client, $cb);
+        $no_random_fallback ? $cb->($client, []) : _guardedMixerNotAvailable($client, $cb);
         return;
     }
 
@@ -1770,7 +1832,7 @@ sub _dstmMix {
             my $jsonData = _getMixData(\@seedsToUse, $previousTracks ? \@$previousTracks : undef, $requestCount, $shuffle, $filterGenres, $noRepArtOverride, $noRepAlbOverride, $candidate_snapshot, $candidate_library_id);
             my $port = $mixerPort;
             unless ($port) {
-                _mixerFailureForSnapshot($client, $cb, $numSpot, $candidate_snapshot);
+                $no_random_fallback ? $cb->($client, []) : _mixerFailureForSnapshot($client, $cb, $numSpot, $candidate_snapshot);
                 return;
             }
             my $url = "http://localhost:$port/api/mix";
@@ -2047,7 +2109,7 @@ sub _dstmMix {
             )->post($url, 'Content-Type' => 'application/json;charset=utf-8', $jsonData);
             });
         } else {
-            _guardedMixFailed($client, $cb, $numSpot);
+            $no_random_fallback ? $cb->($client, []) : _guardedMixFailed($client, $cb, $numSpot);
         }
     } else {
         # Complete the DSTM request even when no queue entry can seed a mix.
