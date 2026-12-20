@@ -130,6 +130,11 @@ sub _recordLibraryTransition {
     my ($client, $old, $new) = @_;
     return unless $client && defined $old && defined $new;
     $library_transitions->changed($client->id, $old, $new);
+    main::DEBUGLOG && $log->debug(sprintf(
+        'DSTM library transition: player=%s old=%s new=%s pending=%d generation=%d',
+        $client->id, length($old) ? $old : 'all', length($new) ? $new : 'all',
+        $library_transitions->pending($client->id, $new),
+        $library_transitions->generation($client->id)));
 }
 
 sub _effectiveLibraryPreference {
@@ -463,6 +468,14 @@ sub postinitPlugin {
                 my ($callback_client, $tracks, $reason) = @_;
                 my $current_library = eval { Plugins::BlissMixerLab::CandidateLibrarySnapshot::resolve_library_id($callback_client) };
                 my $current_queue = eval { _dstmQueueSnapshot($callback_client) };
+                main::DEBUGLOG && $log->debug(sprintf(
+                    'DSTM genre retry check: player=%s reason=%s library=%s current=%s pending=%d enabled=%d genre_filter=%d generation=%d current_generation=%d queue_unchanged=%d',
+                    $callback_client->id, $reason || 'none', defined($library) ? $library : 'unknown',
+                    defined($current_library) ? $current_library : 'unknown',
+                    $library_transitions->pending($callback_client->id, $library),
+                    $labprefs->get('library_transition_genre_retry') ? 1 : 0, $filter_genres ? 1 : 0,
+                    $transition_generation, $library_transitions->generation($callback_client->id),
+                    _sameDstmQueue($queue, $current_queue) ? 1 : 0));
                 if ($reason && $reason eq 'no_candidates' && defined($library)
                     && ($dstm_active_requests{$key} || 0) == $token
                     && $generation == $dstm_generation

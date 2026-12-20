@@ -762,6 +762,7 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
         $handler->($client, sub { push @delivered, $_[1] });
         is_deeply(\@attempts, [1, 0], 'an explicit library change still retries after a missed intermediate observation');
         is_deeply($delivered[0], ['christmas-result'], 'the recovered transition produces the scoped result');
+        @delivered = ();
     }
     {
         my @attempts;
