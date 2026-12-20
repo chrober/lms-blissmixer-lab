@@ -1737,6 +1737,39 @@ my $selection_log_lines = Plugins::BlissMixerLab::Plugin::_selectionLogLines(
     20,
     1,
 );
+is_deeply(
+    Plugins::BlissMixerLab::Plugin::_selectionLogLines([
+        {track=>TestTrack->new('baseline-a',0,'Artist','Title'),rank=>1,playcount=>0,endorsed=>0},
+        {track=>TestTrack->new('baseline-b',12,'Artist2','Title2'),rank=>20,playcount=>12,endorsed=>1,track_support=>0.5},
+    ],20,1,1,0),
+    [
+        '  Artist - Title',
+        '    [ similarity-rank  1/20 |   bliss-only    | last-played=never      | playcount= 0 ]',
+        '  Artist2 - Title2',
+        '    [ similarity-rank 20/20 |  last.fm (a+t)  | last-played=unknown    | playcount=12 ]',
+    ],
+    'full selection log bodies match the released main-branch formatter',
+);
+is_deeply(
+    Plugins::BlissMixerLab::Plugin::_candidateSelectionSummaryDetails(
+        [{playcount=>0,lastfm_artist_match=>1,listenbrainz_artist_match=>1},
+         {playcount=>12,listenbrainz_track_match=>1}],
+        {unknown_playcounts=>1,endorsed_count=>1},20,{artist=>1},80,0,1,75,-70,
+        {active=>1,last_played_influence=>-40,last_played_horizon_days=>180,known_last_played=>19,
+         library_age_influence=>30,library_age_horizon_days=>365,known_library_age=>20},
+        {artist=>{},artist_strategy=>'bounded_influence',artist_level=>75,track_level=>75},
+    ),
+    [
+        'Last.fm artists=1/20 (bounded-influence=80%)',
+        'Last.fm tracks=1/20 (influence=75%)',
+        'ListenBrainz artists=1/20 (bounded-influence=75%)',
+        'ListenBrainz tracks=1/20 (influence=75%)',
+        'play-count (influence=-70, min/median/max=0/6.0/12, unknown=1)',
+        'last-played (influence=-40, horizon=180d, known=19)',
+        'library-age (influence=+30, horizon=365d, known=20)',
+    ],
+    'complete simultaneous-provider summary matches the released main-branch formatter',
+);
 is(scalar @$selection_log_lines, 8,
     'selection log emits a title and metadata line for each candidate');
 like($selection_log_lines->[0], qr/^  Ten Years After - Here They Come$/,
