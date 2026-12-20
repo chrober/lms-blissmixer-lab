@@ -21,7 +21,17 @@ sub observe {
 
 sub changed {
     my ($self, $player, $old, $new) = @_;
-    return unless defined($old) && defined($new);
+    return unless defined($player) && defined($old) && defined($new);
+    return if $old eq $new;
+    # A preference callback supplies the actual old and new values. The
+    # cached observation can already equal the new value if an intermediate
+    # player-library state was missed, but this callback still proves a change.
+    my $state = $self->{players}{$player};
+    if ($state && $state->{current} eq $new) {
+        $state->{generation} = ($state->{generation} || 0) + 1;
+        $state->{pending} = $new;
+        return;
+    }
     $self->observe($player, $old) unless $self->{players}{$player};
     $self->observe($player, $new);
 }

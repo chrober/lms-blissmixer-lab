@@ -754,6 +754,14 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
         @attempts = (); @delivered = ();
         $handler->($client, sub { push @delivered, $_[1] });
         is_deeply(\@attempts, [1], 'successful transition restores normal genre filtering on the next mix');
+
+        # A real preference callback supplies old and new values even if the
+        # previous intermediate library was not observed by the tracker.
+        Plugins::BlissMixerLab::Plugin::_recordLibraryTransition($client, 'rock', 'christmas');
+        @attempts = (); @delivered = ();
+        $handler->($client, sub { push @delivered, $_[1] });
+        is_deeply(\@attempts, [1, 0], 'an explicit library change still retries after a missed intermediate observation');
+        is_deeply($delivered[0], ['christmas-result'], 'the recovered transition produces the scoped result');
     }
     {
         my @attempts;

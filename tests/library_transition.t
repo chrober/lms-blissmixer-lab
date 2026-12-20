@@ -16,6 +16,13 @@ ok($state->pending('bedroom', 'christmas'), 'stale completion cannot clear a lat
 my $equal = Plugins::BlissMixerLab::LibraryTransition->new;
 $equal->changed('kitchen', 'jazz', 'jazz');
 ok(!$equal->pending('kitchen', 'jazz'), 'a preference notification for the same effective library is not a transition');
+my $missed = Plugins::BlissMixerLab::LibraryTransition->new;
+$missed->observe('kitchen', 'christmas');
+$missed->changed('kitchen', 'rock', 'christmas');
+ok($missed->pending('kitchen', 'christmas'),
+    'an explicit library change is recognized even if the cached baseline missed the intermediate library');
+ok($missed->should_retry('kitchen', 'christmas', 1, 1, 0),
+    'a missed intermediate state does not suppress the configured genre retry');
 my $unknown = Plugins::BlissMixerLab::LibraryTransition->new;
 $unknown->changed('kitchen', undef, 'christmas');
 ok(!$unknown->pending('kitchen', 'christmas'), 'an unknown prior library does not authorize relaxation');
