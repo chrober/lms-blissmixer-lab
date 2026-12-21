@@ -2318,7 +2318,9 @@ sub _guidanceHostPayload {
     if (($config->{spi_version} || 0) == 3) {
         my $controls = ref($provider) eq 'HASH' && ref($provider->{descriptor}) eq 'HASH'
             && ref($provider->{descriptor}{controls}) eq 'ARRAY' ? $provider->{descriptor}{controls} : [];
-        $wirePolicy{selected_channels} = ref($request->{observation_channels}) eq 'ARRAY'
+        $wirePolicy{selected_channels} = ref($request->{selected_channels}) eq 'ARRAY'
+            ? $request->{selected_channels}
+            : ref($request->{observation_channels}) eq 'ARRAY'
             ? $request->{observation_channels} : [map {
             +{ channel => $_->{guidance_channel}, policy => 'bounded_influence',
                 weight => (0 + $wirePolicy{$_->{key}}) / 100 }

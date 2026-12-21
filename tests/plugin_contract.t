@@ -1321,6 +1321,8 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     is_deeply($acquisition_context->{candidates}, $native_request->{candidates}, 'acquisition sees the actual candidate cohort');
     is_deeply($factory_context->{anchors}, $native_request->{anchors}, 'factory sees the native anchor identities');
     is($acquisition_context->{selected_channels}[0]{channel}, 'rating', 'acquisition sees the selected policy');
+    is_deeply($native_request->{selected_channels}, $acquisition_context->{selected_channels},
+        'native request retains the policies supplied to provider acquisition');
 }
 {
     no warnings 'redefine';
@@ -1892,6 +1894,18 @@ my $v3_guidance_payload = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload(
 is_deeply($v3_guidance_payload->{policy}{selected_channels},
     [{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.7}],
     'Lab derives v3 channel choices from resolved host settings and provider metadata');
+my $explicit_policies = [{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.25}];
+my $explicit_payload = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload(
+    {spi_version=>3}, {selected_channels=>$explicit_policies}, {rating_influence=>70},
+    {descriptor=>{controls=>[{key=>'rating_influence', guidance_channel=>'personal_rating'},
+        {key=>'other', guidance_channel=>'unselected'}]}});
+is_deeply($explicit_payload->{policy}{selected_channels}, $explicit_policies,
+    'explicit host-selected policies reach the native host without reconstruction from settings');
+my $empty_payload = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload(
+    {spi_version=>3}, {selected_channels=>[]}, {rating_influence=>70},
+    {descriptor=>{controls=>[{key=>'rating_influence', guidance_channel=>'personal_rating'}]}});
+is_deeply($empty_payload->{policy}{selected_channels}, [],
+    'an explicitly empty selection does not activate a channel from provider settings');
 is_deeply($v3_guidance_payload->{provider}{resources_v3}, [{kind=>'features', path=>'/trusted/features',
     access=>'read_only', consistency=>{kind=>'snapshot', generation=>'sha256:abc'}}],
     'Lab transports the snapshot and exact generation to the native host');

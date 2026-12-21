@@ -50,6 +50,8 @@ is($factory_context->{anchor_tracks}[0]{track}, $handoff_seed, 'anchor identity 
 is($factory_context->{candidate_tracks}[0]{lms_urlmd5}, 'ccdd', 'candidate binding exposes its LMS URL-MD5');
 is($factory_context->{anchor_tracks}[0]{lms_urlmd5}, 'aabb', 'anchor binding exposes its LMS URL-MD5');
 is($factory_context->{selected_channels}[0]{channel}, 'personal_rating', 'factory sees selected guidance policies');
+is_deeply($wire_request->{selected_channels}, $factory_context->{selected_channels},
+    'native scoring receives the same frozen selected policies as provider preparation');
 my $second_handoff = Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context([], [], []);
 isnt($second_handoff->{job_id}, $handoff->{job_id}, 'concurrent mixes receive distinct job identities');
 my $mutation_track = TestTrack->new('file:///original.flac', '1234', 'Artist', 'Title');
