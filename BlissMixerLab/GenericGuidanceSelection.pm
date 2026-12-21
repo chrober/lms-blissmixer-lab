@@ -35,24 +35,40 @@ sub profile {
     return $profile unless ref($result) eq 'HASH' && $result->{valid}
         && ref($result->{v3_signals}) eq 'ARRAY';
     my %admitted = map { $_ => 1 } @{ref($candidates) eq 'ARRAY' ? $candidates : []};
-    my %weights;
+    my (%weights, %targets);
     for my $policy (@{ref($policies) eq 'ARRAY' ? $policies : []}) {
-        next unless ref($policy) eq 'HASH' && ($policy->{policy} || '') eq 'bounded_influence';
-        my $weight = _number($policy->{weight});
-        next unless defined($weight) && defined($policy->{channel}) && !ref($policy->{channel});
-        $weights{$policy->{channel}} = $weight;
+        next unless ref($policy) eq 'HASH' && defined($policy->{channel}) && !ref($policy->{channel});
+        if (($policy->{policy} || '') eq 'bounded_influence') {
+            my $weight = _number($policy->{weight});
+            $weights{$policy->{channel}} = $weight if defined $weight;
+        } elsif (($policy->{policy} || '') eq 'target_share') {
+            my $target = $policy->{target_percent};
+            my $weight = _number($policy->{weight});
+            $targets{$policy->{channel}} = 0 + $target if defined($weight) && $weight > 0
+                && defined($target) && !ref($target)
+                && $target =~ /\A\d+\z/ && $target > 0 && $target <= 100;
+        }
     }
-    my %seen;
+    # Until joint target semantics exist, never combine multiple target goals.
+    if (keys(%targets) > 1) {
+        $profile->{target_conflict} = 1;
+        %targets = ();
+    }
+    my (%seen, %target_signals);
     for my $signal (@{$result->{v3_signals}}) {
         next unless ref($signal) eq 'HASH';
         my ($candidate, $channel) = @$signal{qw(candidate_id channel)};
         next unless defined($candidate) && !ref($candidate) && $admitted{$candidate}
-            && defined($channel) && !ref($channel) && exists($weights{$channel})
+            && defined($channel) && !ref($channel) && (exists($weights{$channel}) || exists($targets{$channel}))
             && ($signal->{scope} || '') eq 'global';
         my $score = _number($signal->{score});
         my $confidence = _number($signal->{confidence});
         next unless defined($score) && defined($confidence) && $confidence >= 0;
         next if $seen{$candidate}{$channel}++;
+        if (exists $targets{$channel}) {
+            $target_signals{$channel}{$candidate} = $signal if $score > 0 && $confidence > 0;
+            next unless exists $weights{$channel};
+        }
         my $contribution = $score * $confidence * $weights{$channel};
         my $entry = $profile->{by_candidate}{$candidate} ||= {contributions=>[], adjustment=>0};
         $entry->{adjustment} += $contribution;
@@ -65,6 +81,19 @@ sub profile {
         $adjustment = 1 if $adjustment > 1;
         $adjustment = -1 if $adjustment < -1;
         $entry->{weight} = exp(log(10) * $adjustment);
+    }
+    for my $channel (keys %targets) {
+        my $signals = $target_signals{$channel} || {};
+        my $multiplier = target_share_multiplier($candidates, $signals, $targets{$channel});
+        for my $candidate (keys %$signals) {
+            my $signal = $signals->{$candidate};
+            my $entry = $profile->{by_candidate}{$candidate} ||= {contributions=>[], adjustment=>0, weight=>1};
+            $entry->{weight} *= $multiplier;
+            push @{$entry->{contributions}}, {channel=>$channel, score=>0 + $signal->{score},
+                confidence=>0 + $signal->{confidence}, contribution=>log($multiplier) / log(10),
+                policy=>'target_share', target_percent=>$targets{$channel},
+                explanations=>ref($signal->{explanations}) eq 'ARRAY' ? $signal->{explanations} : []};
+        }
     }
     return $profile;
 }

@@ -49,4 +49,39 @@ is($target_helper ? $target_helper->([qw(a b c)], {outside=>1}, 75) : undef,
     1, 'no admitted support stays neutral');
 is($target_helper ? $target_helper->([qw(a b c)], {b=>1}, 0) : undef,
     1, 'a zero target stays neutral');
+my $target_profile = Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
+    'third-party', [qw(a b c)], [
+        {channel=>'related', policy=>'target_share', weight=>0.75, target_percent=>75},
+        {channel=>'rating', policy=>'bounded_influence', weight=>0.5},
+    ], {valid=>1, v3_signals=>[
+        {candidate_id=>'a', channel=>'related', scope=>'global', score=>-0.8, confidence=>1},
+        {candidate_id=>'b', channel=>'related', scope=>'global', score=>0.8, confidence=>1},
+        {candidate_id=>'c', channel=>'related', scope=>'global', score=>0.8, confidence=>0},
+        {candidate_id=>'outside', channel=>'related', scope=>'global', score=>1, confidence=>1},
+        {candidate_id=>'b', channel=>'rating', scope=>'global', score=>0.4, confidence=>1},
+    ]});
+cmp_ok(abs(($target_profile->{by_candidate}{b}{weight} || 0) - (3.3 / sqrt(0.1)) * 10 ** 0.2),
+    '<', 1e-10, 'generic target share combines with bounded guidance inside the admitted pool');
+ok(!exists $target_profile->{by_candidate}{outside}, 'target share cannot add an ineligible candidate');
+ok(!exists($target_profile->{by_candidate}{a}) || $target_profile->{by_candidate}{a}{weight} == 1,
+    'negative target evidence does not confer positive support');
+ok(!exists($target_profile->{by_candidate}{c}) || $target_profile->{by_candidate}{c}{weight} == 1,
+    'zero-confidence target evidence is neutral');
+my $zero_target = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('third-party', [qw(a b)],
+    [{channel=>'related', policy=>'target_share', weight=>0, target_percent=>75}],
+    {valid=>1, v3_signals=>[{candidate_id=>'b', channel=>'related', scope=>'global', score=>1, confidence=>1}]});
+ok(!exists($zero_target->{by_candidate}{b}) || $zero_target->{by_candidate}{b}{weight} == 1,
+    'zero-weight target guidance cannot affect selection');
+my $conflicting_targets = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('third-party', [qw(a b)], [
+    {channel=>'related', policy=>'target_share', weight=>0.75, target_percent=>75},
+    {channel=>'other', policy=>'target_share', weight=>0.5, target_percent=>50},
+    {channel=>'rating', policy=>'bounded_influence', weight=>0.5},
+], {valid=>1, v3_signals=>[
+    {candidate_id=>'b', channel=>'related', scope=>'global', score=>1, confidence=>1},
+    {candidate_id=>'b', channel=>'other', scope=>'global', score=>1, confidence=>1},
+    {candidate_id=>'b', channel=>'rating', scope=>'global', score=>0.4, confidence=>1},
+]});
+cmp_ok(abs(($conflicting_targets->{by_candidate}{b}{weight} || 0) - 10 ** 0.2), '<', 1e-10,
+    'conflicting target shares are neutral while independent bounded guidance remains active');
+ok($conflicting_targets->{target_conflict}, 'conflicting targets remain visible for host diagnostics');
 done_testing();

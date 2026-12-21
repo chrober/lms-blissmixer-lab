@@ -1420,6 +1420,15 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
     'static weights', undef, 0, 0, undef, [$generic_profile],
 ), ['track-match'], 'unfamiliar bounded provider influences selection without provider-specific logic');
+my $generic_target_profile = Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
+    'third-party', ['unmatched', 'track-match'],
+    [{channel=>'related', policy=>'target_share', weight=>0.75, target_percent=>75}],
+    {valid=>1, v3_signals=>[{candidate_id=>'track-match', channel=>'related',
+        scope=>'global', score=>0.8, confidence=>1}]});
+is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+    \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
+    'static weights', undef, 0, 0, undef, [$generic_target_profile],
+), ['track-match'], 'unfamiliar target-share profile influences the existing Lab selector');
 SKIP: {
     my $endpoint = $ENV{BLISS_LAB_V3_FIXTURE_URL};
     skip 'set BLISS_LAB_V3_FIXTURE_URL and BLISS_LAB_V3_PYTHON for the real mixer fixture', 5
