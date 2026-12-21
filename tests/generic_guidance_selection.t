@@ -37,4 +37,16 @@ cmp_ok(abs(($after_invalid->{by_candidate}{a}{weight} || 0) - 10 ** 0.4), '<', 1
     'invalid score does not suppress a later valid signal for the same candidate and channel');
 cmp_ok(abs(($after_invalid->{by_candidate}{b}{weight} || 0) - 10 ** 0.3), '<', 1e-10,
     'invalid confidence does not suppress a later valid signal, and subsequent duplicates are ignored');
+my $target_helper = Plugins::BlissMixerLab::GenericGuidanceSelection->can('target_share_multiplier');
+my $target_weight = $target_helper ? $target_helper->([qw(a b c)], {b=>1, outside=>1}, 75) : 0;
+cmp_ok(abs($target_weight - 3.3 / sqrt(0.1)), '<', 1e-10,
+    'target share uses the ranked admitted pool, not provider-only candidates');
+is($target_helper ? $target_helper->([qw(a b c)], {b=>1}, 100) : undef,
+    1_000_000, 'a 100 percent target uses a bounded maximum multiplier');
+is($target_helper ? $target_helper->([qw(a b c)], {a=>1,b=>1,c=>1}, 75) : undef,
+    1, 'a pool with no alternative stays neutral');
+is($target_helper ? $target_helper->([qw(a b c)], {outside=>1}, 75) : undef,
+    1, 'no admitted support stays neutral');
+is($target_helper ? $target_helper->([qw(a b c)], {b=>1}, 0) : undef,
+    1, 'a zero target stays neutral');
 done_testing();

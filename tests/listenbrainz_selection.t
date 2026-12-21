@@ -1,6 +1,10 @@
 use strict;
 use warnings;
 use Test::More;
+BEGIN {
+    require './BlissMixerLab/GenericGuidanceSelection.pm';
+    $INC{'Plugins/BlissMixerLab/GenericGuidanceSelection.pm'} = __FILE__;
+}
 require './BlissMixerLab/ListenBrainzSelection.pm';
 {
     package LocalTrack;
@@ -29,6 +33,8 @@ my $target = Plugins::BlissMixerLab::ListenBrainzSelection::prepare(\@tracks, $e
     { artist_strategy => 'target_share', artist_level => 75, track_guidance => 0 });
 cmp_ok(Plugins::BlissMixerLab::ListenBrainzSelection::weight($target, $tracks[1], {}), '>', 1,
     'target share boosts a minority of supported artists');
+cmp_ok(abs(Plugins::BlissMixerLab::ListenBrainzSelection::weight($target, $tracks[1], {})
+    - 3.3 / sqrt(0.1)), '<', 1e-10, 'target-share calibration preserves the existing ranked-pool calculation');
 my $disabled = Plugins::BlissMixerLab::ListenBrainzSelection::prepare(\@tracks, $evidence,
     { artist_strategy => 'bounded_influence', artist_level => 0, track_guidance => 0 });
 is(Plugins::BlissMixerLab::ListenBrainzSelection::weight($disabled, $tracks[1], {}), 1,

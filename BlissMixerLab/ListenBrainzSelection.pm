@@ -1,6 +1,7 @@
 package Plugins::BlissMixerLab::ListenBrainzSelection;
 use strict;
 use warnings;
+use Plugins::BlissMixerLab::GenericGuidanceSelection;
 sub prepare {
     my ($tracks, $evidence, $policy) = @_;
     return {} unless ref($evidence) eq 'HASH' && $evidence->{valid};
@@ -11,19 +12,9 @@ sub prepare {
     my $track_level = _percent($policy->{track_guidance});
     my $artist_boost = exp(log(10) * $level / 100);
     if (($policy->{artist_strategy} || '') eq 'target_share') {
-        my ($matched, $other) = (0, 0);
-        my $n = scalar @$tracks;
-        for my $i (0 .. $#$tracks) {
-            my $url = eval { $tracks->[$i]->url } || '';
-            my $base = exp(-log(10) * ($n > 1 ? $i / ($n - 1) : 0));
-            ($artist->{$url} ? $matched : $other) += $base;
-        }
-        $artist_boost = 1;
-        if ($level && $matched && $other) {
-            $artist_boost = $level == 100 ? 1000000
-                : ($level / (100 - $level)) * $other / $matched;
-            $artist_boost = 0.000001 if $artist_boost < 0.000001;
-        }
+        my @ids = map { eval { $_->url } || '' } @$tracks;
+        $artist_boost = Plugins::BlissMixerLab::GenericGuidanceSelection::target_share_multiplier(
+            \@ids, $artist, $level);
     }
     return { artist => $artist, tracks => $recordings, artist_level => $level,
         artist_strategy => $policy->{artist_strategy} || 'bounded_influence',
