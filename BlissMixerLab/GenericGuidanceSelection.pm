@@ -32,10 +32,10 @@ sub profile {
         next unless defined($candidate) && !ref($candidate) && $admitted{$candidate}
             && defined($channel) && !ref($channel) && exists($weights{$channel})
             && ($signal->{scope} || '') eq 'global';
-        next if $seen{$candidate}{$channel}++;
         my $score = _number($signal->{score});
         my $confidence = _number($signal->{confidence});
         next unless defined($score) && defined($confidence) && $confidence >= 0;
+        next if $seen{$candidate}{$channel}++;
         my $contribution = $score * $confidence * $weights{$channel};
         my $entry = $profile->{by_candidate}{$candidate} ||= {contributions=>[], adjustment=>0};
         $entry->{adjustment} += $contribution;

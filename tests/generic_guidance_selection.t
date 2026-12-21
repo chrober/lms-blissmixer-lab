@@ -24,4 +24,17 @@ is($profile->{by_candidate}{a}{contributions}[0]{explanations}[0]{message_key}, 
 is_deeply(Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
     'third-party', ['a'], $policy, {valid=>0}), {provider_id=>'third-party', by_candidate=>{}},
     'failed provider is neutral');
+
+my $after_invalid = Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
+    'third-party', ['a', 'b'], $policy, {valid=>1, v3_signals=>[
+        {candidate_id=>'a', channel=>'personal_rating', scope=>'global', score=>'invalid', confidence=>1},
+        {candidate_id=>'a', channel=>'personal_rating', scope=>'global', score=>0.8, confidence=>1},
+        {candidate_id=>'b', channel=>'personal_rating', scope=>'global', score=>0.4, confidence=>-1},
+        {candidate_id=>'b', channel=>'personal_rating', scope=>'global', score=>0.6, confidence=>1},
+        {candidate_id=>'b', channel=>'personal_rating', scope=>'global', score=>-1, confidence=>1},
+    ]});
+cmp_ok(abs(($after_invalid->{by_candidate}{a}{weight} || 0) - 10 ** 0.4), '<', 1e-10,
+    'invalid score does not suppress a later valid signal for the same candidate and channel');
+cmp_ok(abs(($after_invalid->{by_candidate}{b}{weight} || 0) - 10 ** 0.3), '<', 1e-10,
+    'invalid confidence does not suppress a later valid signal, and subsequent duplicates are ignored');
 done_testing();
