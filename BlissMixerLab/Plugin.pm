@@ -16,6 +16,7 @@ use Digest::SHA qw(sha256_hex);
 use Scalar::Util qw(blessed refaddr weaken);
 use IO::Socket::INET;
 use LWP::UserAgent;
+use JSON::XS ();
 use JSON::XS::VersionOneAndTwo;
 use File::Basename;
 use File::Spec::Functions qw(catdir catfile);
@@ -2316,6 +2317,8 @@ sub _guidanceHostPayload {
         $wirePolicy{$key} = 0 + $wirePolicy{$key};
     }
     if (($config->{spi_version} || 0) == 3) {
+        $wirePolicy{observation_only} = JSON::XS::true
+            if ref($request->{observation_channels}) eq 'ARRAY';
         my $controls = ref($provider) eq 'HASH' && ref($provider->{descriptor}) eq 'HASH'
             && ref($provider->{descriptor}{controls}) eq 'ARRAY' ? $provider->{descriptor}{controls} : [];
         $wirePolicy{selected_channels} = ref($request->{selected_channels}) eq 'ARRAY'
@@ -2733,6 +2736,14 @@ sub _genericGuidanceContexts {
             if ($policy eq 'target_share_or_bounded') {
                 my $mode = $effective->{$control->{guidance_mode_key} || ''} || 'target_share';
                 $policy = $mode;
+            }
+            if ($policy eq 'target_share' && $observe) {
+                my $value = $effective->{$control->{key}};
+                next unless defined($value) && !ref($value) && $value =~ /^\d+$/
+                    && $value <= 100;
+                push @policies, {channel=>$control->{guidance_channel}, policy=>'target_share',
+                    weight=>0, target_percent=>0 + $value};
+                next;
             }
             if ($policy ne 'bounded_influence') {
                 $log->warn("Guidance provider $id: unsupported Lab policy $policy");

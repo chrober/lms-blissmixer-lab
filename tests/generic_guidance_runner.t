@@ -62,6 +62,14 @@ Plugins::BlissMixerLab::GenericGuidanceRunner::run([$observer_context], ['a'], {
 is_deeply($observer_only_profiles, [], 'an observer alone produces no selection profile');
 is($observer_only_results->[0]{by_candidate}{a}{contributions}[0]{score}, 0.8,
     'an observer alone still produces its signal');
+my $target_observer = {provider=>{provider_id=>'observer'}, mode=>'observe',
+    policies=>[{channel=>'rating', policy=>'target_share', weight=>0, target_percent=>75}]};
+my ($target_profiles, $target_observations);
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([$target_observer], ['a'], {score=>$score_fixture},
+    sub { ($target_profiles, $target_observations)=@_ });
+is_deeply($target_profiles, [], 'observed target-share policy never affects candidate selection');
+is($target_observations->[0]{by_candidate}{a}{contributions}[0]{score}, 0.8,
+    'observed target-share policy retains the actual provider signal');
 my ($failure_profiles, $failure_observations);
 Plugins::BlissMixerLab::GenericGuidanceRunner::run([$observer_context, $active_context], ['a'], {
     score=>sub { my ($context, $done)=@_; $context->{mode} ? $done->({valid=>0}) : $score_fixture->($context, $done) },

@@ -1099,6 +1099,10 @@ $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{l
         {observation_channels=>$contexts->[0]{policies}}, {rating_strength=>0}, $contexts->[0]{provider});
     is_deeply($payload->{policy}{selected_channels}, $contexts->[0]{policies},
         'zero-weight observed channels reach the native host');
+    ok($payload->{policy}{observation_only}, 'observed channels explicitly request passive native scoring');
+    require JSON::XS;
+    like(JSON::XS->new->encode($payload->{policy}), qr/"observation_only":true/,
+        'passive native scoring is serialized as a JSON boolean');
     $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{'third-party'}{enabled}=0;
     is_deeply(Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts(), [],
         'observation does not enable a disabled provider');
@@ -1106,6 +1110,26 @@ $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{l
         'observation alone does not request an expanded candidate pool');
     ok(Plugins::BlissMixerLab::Plugin::_hasActiveGenericGuidance([{mode=>'observe'}, {}]),
         'active guidance still requests an expanded candidate pool');
+}
+{
+    no warnings 'redefine';
+    local *Plugins::BlissGuidance::Discovery::discover = sub { return {providers=>[
+        {provider_id=>'third-party', available=>1, descriptor=>{native_spi=>{spi_version=>3}, controls=>[
+            {key=>'artist_level', guidance_channel=>'artist_similarity',
+                guidance_policy=>'target_share_or_bounded', guidance_mode_key=>'artist_mode'}]}}]} };
+    local *Plugins::BlissGuidance::Policy::resolve = sub {
+        return {valid=>1, enabled=>1, effective=>{artist_level=>75, artist_mode=>'target_share'}} };
+    local $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state} = {
+        schema_version=>1, providers=>{'third-party'=>{enabled=>1}}};
+    local $TestPrefs::values{'plugin.blissmixerlab'}{guidance_observation_providers} = {'third-party'=>1};
+    my $contexts = Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts();
+    is_deeply(@$contexts ? $contexts->[0]{policies} : undef, [{channel=>'artist_similarity', policy=>'target_share',
+        weight=>0, target_percent=>75}], 'target-share observation keeps its policy without influencing selection');
+    ok(!Plugins::BlissMixerLab::Plugin::_hasActiveGenericGuidance($contexts),
+        'target-share observation does not expand the candidate pool');
+    $TestPrefs::values{'plugin.blissmixerlab'}{guidance_observation_providers} = {};
+    is_deeply(Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts(), [],
+        'active generic target share remains unsupported rather than being applied as bounded influence');
 }
 ok(!Plugins::BlissMixerLab::Plugin::_lastfmGuidanceContext()->{enabled},
     'disabling the Last.fm provider makes Lab guidance neutral');

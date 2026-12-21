@@ -29,8 +29,17 @@ sub run {
             $cancel->() if ref($cancel) eq 'CODE';
             my $result = shift;
             if (ref($result) eq 'HASH' && $result->{valid}) {
+                # The native request retains its real policy; this local copy
+                # extracts raw observations without contributing to selection.
+                my $policies = $context->{policies};
+                if (($context->{mode} || '') eq 'observe' && ref($policies) eq 'ARRAY') {
+                    $policies = [map {
+                        ref($_) eq 'HASH' && ($_->{policy} || '') eq 'target_share'
+                            ? {%$_, policy=>'bounded_influence', weight=>0} : $_
+                    } @$policies];
+                }
                 my $profile = Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
-                    $context->{provider}{provider_id}, $candidate_ids, $context->{policies}, $result);
+                    $context->{provider}{provider_id}, $candidate_ids, $policies, $result);
                 my $descriptor = $context->{provider}{descriptor};
                 $profile->{presentation} = $descriptor->{presentation}
                     if ref($descriptor) eq 'HASH' && ref($descriptor->{presentation}) eq 'HASH';
