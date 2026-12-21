@@ -24,6 +24,16 @@ Plugins::BlissMixerLab::GenericGuidanceRunner::run(\@contexts, ['a'], {
 is_deeply(\@called, [qw(first failing second)], 'providers are scored once and a failure does not stop others');
 is(scalar @$answer, 2, 'successful provider profiles are retained');
 is($callbacks, 1, 'completion is delivered once despite duplicate provider callbacks');
+my $recovered_profile;
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([$contexts[0]], ['a'], {
+    score=>sub { $_[1]->({valid=>1, v3_signals=>[
+        {candidate_id=>'a', channel=>'rating', scope=>'global', score=>'invalid', confidence=>1},
+        {candidate_id=>'a', channel=>'rating', scope=>'global', score=>1, confidence=>1},
+    ]}) },
+}, sub { $recovered_profile = shift });
+is(scalar @$recovered_profile, 1, 'a malformed signal does not discard a later valid provider result');
+cmp_ok(abs(($recovered_profile->[0]{by_candidate}{a}{weight} || 0) - 10 ** 0.5), '<', 1e-10,
+    'the valid signal reaches the candidate selection profile');
 my ($active_only, $with_observation, $observations);
 my $active_context = {provider=>{provider_id=>'active'},
     policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}]};
