@@ -91,6 +91,23 @@ is(scalar @timeouts, 2, 'per-provider deadlines are cancelled after completion o
 $late_callback->({valid=>1, v3_signals=>[{candidate_id=>'a', channel=>'rating', scope=>'global', score=>1, confidence=>1}]});
 is(scalar @$after_timeout, 1, 'a late provider response cannot alter a completed mix');
 
+{
+    my ($answer, $completed, @cancelled);
+    Plugins::BlissMixerLab::GenericGuidanceRunner::run([@contexts[0,2]], ['a'], {
+        start_deadline=>sub { my ($callback,$context)=@_; my $id=$context->{provider}{provider_id};
+            return sub { push @cancelled, $id } },
+        score=>sub { my ($context,$done)=@_;
+            die 'provider transport failed' if $context->{provider}{provider_id} eq 'first';
+            $done->({valid=>1,v3_signals=>[
+                {candidate_id=>'a',channel=>'rating',scope=>'global',score=>1,confidence=>1}]});
+        },
+    }, sub { $answer=shift; $completed++ });
+    is($completed,1,'provider exception does not prevent or duplicate completion');
+    is(scalar @$answer,1,'healthy guidance survives another provider exception');
+    is($answer->[0]{provider_id},'second','only the healthy provider contributes');
+    is_deeply(\@cancelled,[qw(first second)],'both deadlines are cancelled after exception and success');
+}
+
 # Two players can have provider calls in flight at once. A queue/library
 # change invalidating one must not clear, complete, or contaminate the other.
 {
