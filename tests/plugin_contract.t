@@ -1422,7 +1422,7 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
 ), ['track-match'], 'unfamiliar bounded provider influences selection without provider-specific logic');
 SKIP: {
     my $endpoint = $ENV{BLISS_LAB_V3_FIXTURE_URL};
-    skip 'set BLISS_LAB_V3_FIXTURE_URL and BLISS_LAB_V3_PYTHON for the real mixer fixture', 3
+    skip 'set BLISS_LAB_V3_FIXTURE_URL and BLISS_LAB_V3_PYTHON for the real mixer fixture', 5
         unless $endpoint && $ENV{BLISS_LAB_V3_PYTHON};
     require HTTP::Tiny;
     require Cwd;
@@ -1435,12 +1435,14 @@ SKIP: {
         id=>'third-party-native', spi_version=>3, program=>$ENV{BLISS_LAB_V3_PYTHON},
         argv=>[Cwd::abs_path('tests/fixtures/generic-v3-provider.py')], timeout_ms=>3000,
     } };
+    my $native_fixture_response;
     local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
         my ($port, $config, $request, $effective, $provider, $done) = @_;
         my $wire = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $provider);
         my $response = HTTP::Tiny->new(timeout=>5, no_proxy=>['127.0.0.1'])->post($endpoint, {
-            headers=>{'content-type'=>'application/json'}, content=>JSON::PP::encode_json($wire),
+            headers=>{'content-type'=>'application/json'}, content=>JSON::XS->new->encode($wire),
         });
+        $native_fixture_response = $response->{content};
         my $result = $response->{success} ? eval { JSON::PP::decode_json($response->{content}) } : undef;
         $done->($result || {valid=>0});
     };
@@ -1457,6 +1459,20 @@ SKIP: {
         'rating.observed', 'real mixer preserves the third-party structured explanation');
     is($profiles->[0]{by_candidate}{'track-match'}{contributions}[0]{explanations}[0]{parameters}{host_weight},
         0.25, 'the real native provider receives the host-selected weight, not a reconstruction from settings');
+    local $TestLog::DEBUG_ENABLED = 1;
+    local @TestLog::DEBUG_LINES;
+    my $observed_profiles;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[
+            {key=>'rating_strength', guidance_channel=>'personal_rating'}]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{rating_strength=>75}}, mode=>'observe',
+        policies=>[{channel=>'personal_rating', policy=>'target_share', weight=>0, target_percent=>75}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $observed_profiles = shift });
+    is_deeply($observed_profiles, [], 'real native target-share observation does not influence selection');
+    ok(scalar(grep { /Guidance observation:.*third-party.*personal_rating.*score=1\.000/ } @TestLog::DEBUG_LINES),
+        'real native target-share observation logs the computed signal');
+    diag('native response: ' . ($native_fixture_response || 'empty'))
+        unless grep { /Guidance observation:.*third-party.*personal_rating.*score=1\.000/ } @TestLog::DEBUG_LINES;
 }
 {
     local $TestLog::DEBUG_ENABLED = 1;

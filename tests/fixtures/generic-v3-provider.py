@@ -10,7 +10,7 @@ for line in sys.stdin:
         response = {'type':'manifest', 'spi_version':3, 'protocol':'bliss-guidance-jsonl-v3',
             'provider_id':'third-party-native', 'provider_version':'test', 'capabilities':[],
             'channels':[{'channel':'personal_rating', 'scopes':['global'],
-                'supported_host_policies':['bounded_influence']}]}
+                'supported_host_policies':['bounded_influence', 'target_share']}]}
     elif kind == 'prepare':
         selected = request.get('selected_channels', [])
         response = {'type':'prepared', 'provider_id':'third-party-native', 'snapshot_id':'fixture', 'diagnostics':{}}
