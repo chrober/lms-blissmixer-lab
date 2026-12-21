@@ -1398,7 +1398,7 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
 ), ['track-match'], 'unfamiliar bounded provider influences selection without provider-specific logic');
 SKIP: {
     my $endpoint = $ENV{BLISS_LAB_V3_FIXTURE_URL};
-    skip 'set BLISS_LAB_V3_FIXTURE_URL and BLISS_LAB_V3_PYTHON for the real mixer fixture', 2
+    skip 'set BLISS_LAB_V3_FIXTURE_URL and BLISS_LAB_V3_PYTHON for the real mixer fixture', 3
         unless $endpoint && $ENV{BLISS_LAB_V3_PYTHON};
     require HTTP::Tiny;
     require Cwd;
@@ -1425,12 +1425,14 @@ SKIP: {
         provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[
             {key=>'rating_strength', guidance_channel=>'personal_rating'}]}},
         resolved=>{valid=>1, enabled=>1, effective=>{rating_strength=>90}},
-        policies=>[{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.9}],
+        policies=>[{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.25}],
     }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $profiles = shift });
     ok($profiles && @$profiles && $profiles->[0]{by_candidate}{'track-match'}{weight} > 1,
         'real mixer executes a third-party v3 provider and returns a boosted candidate');
     is($profiles->[0]{by_candidate}{'track-match'}{contributions}[0]{explanations}[0]{message_key},
         'rating.observed', 'real mixer preserves the third-party structured explanation');
+    is($profiles->[0]{by_candidate}{'track-match'}{contributions}[0]{explanations}[0]{parameters}{host_weight},
+        0.25, 'the real native provider receives the host-selected weight, not a reconstruction from settings');
 }
 {
     local $TestLog::DEBUG_ENABLED = 1;
