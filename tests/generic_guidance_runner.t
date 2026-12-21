@@ -90,4 +90,32 @@ is(scalar @$after_timeout, 1, 'a timed-out provider does not prevent later provi
 is(scalar @timeouts, 2, 'per-provider deadlines are cancelled after completion or timeout');
 $late_callback->({valid=>1, v3_signals=>[{candidate_id=>'a', channel=>'rating', scope=>'global', score=>1, confidence=>1}]});
 is(scalar @$after_timeout, 1, 'a late provider response cannot alter a completed mix');
+
+# Two players can have provider calls in flight at once. A queue/library
+# change invalidating one must not clear, complete, or contaminate the other.
+{
+    my (%replies, %results, %completions);
+    my $first_current = 1;
+    for my $player (qw(first-player second-player)) {
+        my $candidate = $player eq 'first-player' ? 'first-track' : 'second-track';
+        my $context = {provider=>{provider_id=>$player},
+            policies=>[{channel=>'rating',policy=>'bounded_influence',weight=>0.5}]};
+        Plugins::BlissMixerLab::GenericGuidanceRunner::run([$context], [$candidate], {
+            is_current=>sub { $player eq 'first-player' ? $first_current : 1 },
+            score=>sub { $replies{$player} = $_[1] },
+        }, sub { $results{$player} = shift; $completions{$player}++ });
+    }
+    $first_current = 0;
+    $replies{'first-player'}->({valid=>1,v3_signals=>[
+        {candidate_id=>'first-track',channel=>'rating',scope=>'global',score=>1,confidence=>1}]});
+    is_deeply($results{'first-player'}, [], 'stale first player receives no guidance');
+    ok(!exists $results{'second-player'}, 'first player completion does not complete the second');
+    $replies{'second-player'}->({valid=>1,v3_signals=>[
+        {candidate_id=>'second-track',channel=>'rating',scope=>'global',score=>1,confidence=>1},
+        {candidate_id=>'first-track',channel=>'rating',scope=>'global',score=>1,confidence=>1}]});
+    is(scalar @{$results{'second-player'}}, 1, 'second player retains its healthy guidance');
+    ok(exists $results{'second-player'}[0]{by_candidate}{'second-track'}, 'second player receives its own candidate');
+    ok(!exists $results{'second-player'}[0]{by_candidate}{'first-track'}, 'other player candidate is not admitted');
+    is_deeply(\%completions, {'first-player'=>1,'second-player'=>1}, 'both player requests complete exactly once');
+}
 done_testing();
