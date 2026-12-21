@@ -1720,12 +1720,15 @@ sub _dstmMix {
             my $dstm_tracks = $prefs->get('dstm_tracks') || DEF_NUM_DSTM_TRACKS;
             my $lastfmContext = _lastfmGuidanceContext();
             my $listenbrainzContext = _listenbrainzGuidanceContext();
-            my $targetConflict;
-            ($lastfmContext, $listenbrainzContext, $targetConflict) =
-                _resolveTargetShareConflict($lastfmContext, $listenbrainzContext);
-            $log->warn('Multiple target-share guidance policies are active; their artist adjustments are disabled for this mix. Select target share for only one provider.')
-                if $targetConflict;
             my $genericContexts = _genericGuidanceContexts();
+            my ($targetConflict, $genericTargetConflict);
+            ($lastfmContext, $listenbrainzContext, $targetConflict, $genericContexts, $genericTargetConflict) =
+                _resolveTargetShareConflict($lastfmContext, $listenbrainzContext, $genericContexts);
+            if ($targetConflict) {
+                $log->warn($genericTargetConflict
+                    ? 'Multiple target-share guidance policies are active; their target-share adjustments are disabled for this mix. Select target share for only one provider.'
+                    : 'Multiple target-share guidance policies are active; their artist adjustments are disabled for this mix. Select target share for only one provider.');
+            }
             my $hasActiveGenericGuidance = _hasActiveGenericGuidance($genericContexts);
             my $listenbrainzActive = $listenbrainzContext->{enabled}
                 && ($listenbrainzContext->{track_guidance} || $listenbrainzContext->{artist_level});
@@ -2620,15 +2623,31 @@ sub _databaseRefreshAction {
 }
 
 sub _resolveTargetShareConflict {
-    my ($left, $right) = @_;
+    my ($left, $right, $generic) = @_;
     $left = {} unless ref($left) eq 'HASH';
     $right = {} unless ref($right) eq 'HASH';
-    my $conflict = $left->{enabled} && $right->{enabled}
-        && ($left->{artist_strategy} || '') eq 'target_share'
-        && ($right->{artist_strategy} || '') eq 'target_share'
-        && ($left->{artist_level} || 0) > 0 && ($right->{artist_level} || 0) > 0;
-    return ($left, $right, 0) unless $conflict;
-    return ({%$left, artist_level=>0}, {%$right, artist_level=>0}, 1);
+    $generic = [] unless ref($generic) eq 'ARRAY';
+    my $is_legacy_target = sub { $_[0]{enabled} && ($_[0]{artist_strategy} || '') eq 'target_share'
+        && ($_[0]{artist_level} || 0) > 0 ? 1 : 0 };
+    my $generic_count = 0;
+    for my $context (@$generic) {
+        next unless ref($context) eq 'HASH' && ($context->{mode} || '') ne 'observe'
+            && ref($context->{policies}) eq 'ARRAY';
+        $generic_count += scalar grep { ref($_) eq 'HASH' && ($_->{policy} || '') eq 'target_share'
+            && ($_->{target_percent} || 0) > 0 } @{$context->{policies}};
+    }
+    my $conflict = $is_legacy_target->($left) + $is_legacy_target->($right) + $generic_count > 1;
+    return ($left, $right, 0, $generic, 0) unless $conflict;
+    my @filtered;
+    for my $context (@$generic) {
+        if (ref($context) ne 'HASH' || ($context->{mode} || '') eq 'observe'
+                || ref($context->{policies}) ne 'ARRAY') { push @filtered, $context; next }
+        my @policies = grep { ref($_) ne 'HASH' || ($_->{policy} || '') ne 'target_share' } @{$context->{policies}};
+        push @filtered, {%$context, policies=>\@policies} if @policies;
+    }
+    return ($is_legacy_target->($left) ? {%$left, artist_level=>0} : $left,
+        $is_legacy_target->($right) ? {%$right, artist_level=>0} : $right,
+        1, \@filtered, $generic_count ? 1 : 0);
 }
 
 sub _lastfmGuidanceContext {
@@ -2737,12 +2756,12 @@ sub _genericGuidanceContexts {
                 my $mode = $effective->{$control->{guidance_mode_key} || ''} || 'target_share';
                 $policy = $mode;
             }
-            if ($policy eq 'target_share' && $observe) {
+            if ($policy eq 'target_share') {
                 my $value = $effective->{$control->{key}};
                 next unless defined($value) && !ref($value) && $value =~ /^\d+$/
-                    && $value <= 100;
+                    && $value <= 100 && ($value != 0 || $observe);
                 push @policies, {channel=>$control->{guidance_channel}, policy=>'target_share',
-                    weight=>0, target_percent=>0 + $value};
+                    weight=>$observe ? 0 : $value / 100, target_percent=>0 + $value};
                 next;
             }
             if ($policy ne 'bounded_influence') {

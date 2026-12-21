@@ -1022,6 +1022,28 @@ my $lastfm_context = Plugins::BlissMixerLab::Plugin::_lastfmGuidanceContext();
         {enabled=>1, artist_strategy=>'target_share', artist_level=>0},
         {enabled=>1, artist_strategy=>'target_share', artist_level=>70});
     ok(!$conflict, 'zero target does not occupy the target-share slot');
+    my $generic = [{provider=>{provider_id=>'custom'}, policies=>[
+        {channel=>'related', policy=>'target_share', weight=>0.75, target_percent=>75},
+        {channel=>'rating', policy=>'bounded_influence', weight=>0.5}]}];
+    my ($legacy, undef, $mixed_conflict, $remaining) = Plugins::BlissMixerLab::Plugin::_resolveTargetShareConflict(
+        {enabled=>1, artist_strategy=>'target_share', artist_level=>75, track_guidance=>25}, {}, $generic);
+    ok($mixed_conflict, 'generic and legacy target shares are detected as a conflict');
+    is($legacy->{artist_level}, 0, 'conflicting legacy target is disabled');
+    is_deeply($remaining->[0]{policies}, [{channel=>'rating', policy=>'bounded_influence', weight=>0.5}],
+        'conflicting generic target is disabled without dropping bounded guidance');
+    is(scalar @{$generic->[0]{policies}}, 2, 'conflict resolution does not mutate discovered provider state');
+    my $observer = {mode=>'observe', provider=>{provider_id=>'observer'},
+        policies=>[{channel=>'related', policy=>'target_share', weight=>0, target_percent=>75}]};
+    (undef, undef, $mixed_conflict, $remaining) = Plugins::BlissMixerLab::Plugin::_resolveTargetShareConflict(
+        {}, {}, [$generic->[0], $observer]);
+    ok(!$mixed_conflict, 'passive target observation does not conflict with an active target');
+    is(scalar @$remaining, 2, 'active target and observer both remain available');
+    my $other = {provider=>{provider_id=>'other'}, policies=>[
+        {channel=>'related', policy=>'target_share', weight=>0.5, target_percent=>50}]};
+    (undef, undef, $mixed_conflict, $remaining) = Plugins::BlissMixerLab::Plugin::_resolveTargetShareConflict(
+        {}, {}, [$generic->[0], $other, $observer]);
+    ok($mixed_conflict, 'two generic active targets are detected as a conflict');
+    is(scalar @$remaining, 2, 'conflict preserves bounded guidance and passive observation');
 }
 is($lastfm_context->{track_guidance}, 40,
     'Last.fm track guidance comes from the provider policy');
@@ -1128,8 +1150,11 @@ $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{l
     ok(!Plugins::BlissMixerLab::Plugin::_hasActiveGenericGuidance($contexts),
         'target-share observation does not expand the candidate pool');
     $TestPrefs::values{'plugin.blissmixerlab'}{guidance_observation_providers} = {};
-    is_deeply(Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts(), [],
-        'active generic target share remains unsupported rather than being applied as bounded influence');
+    my $active = Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts();
+    is_deeply(@$active ? $active->[0]{policies} : undef, [{channel=>'artist_similarity', policy=>'target_share',
+        weight=>0.75, target_percent=>75}], 'active generic target share retains its declared policy');
+    ok(Plugins::BlissMixerLab::Plugin::_hasActiveGenericGuidance($active),
+        'active generic target share requests a rerankable candidate pool');
 }
 ok(!Plugins::BlissMixerLab::Plugin::_lastfmGuidanceContext()->{enabled},
     'disabling the Last.fm provider makes Lab guidance neutral');
@@ -1431,7 +1456,7 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
 ), ['track-match'], 'unfamiliar target-share profile influences the existing Lab selector');
 SKIP: {
     my $endpoint = $ENV{BLISS_LAB_V3_FIXTURE_URL};
-    skip 'set BLISS_LAB_V3_FIXTURE_URL and BLISS_LAB_V3_PYTHON for the real mixer fixture', 5
+    skip 'set BLISS_LAB_V3_FIXTURE_URL and BLISS_LAB_V3_PYTHON for the real mixer fixture', 7
         unless $endpoint && $ENV{BLISS_LAB_V3_PYTHON};
     require HTTP::Tiny;
     require Cwd;
@@ -1482,6 +1507,19 @@ SKIP: {
         'real native target-share observation logs the computed signal');
     diag('native response: ' . ($native_fixture_response || 'empty'))
         unless grep { /Guidance observation:.*third-party.*personal_rating.*score=1\.000/ } @TestLog::DEBUG_LINES;
+    my $target_profiles;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[
+            {key=>'rating_strength', guidance_channel=>'personal_rating'}]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{rating_strength=>75}},
+        policies=>[{channel=>'personal_rating', policy=>'target_share', weight=>0.75, target_percent=>75}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $target_profiles = shift });
+    ok($target_profiles && @$target_profiles && $target_profiles->[0]{by_candidate}{'track-match'}{weight} > 1,
+        'real native target-share response produces a calibrated candidate profile');
+    is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
+        'static weights', undef, 0, 0, undef, $target_profiles), ['track-match'],
+        'the calibrated real-provider target changes selection inside the admitted pool');
 }
 {
     local $TestLog::DEBUG_ENABLED = 1;
