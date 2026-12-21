@@ -2154,5 +2154,26 @@ ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
     is($released || 0, 0, 'HTTP transport failure does not release an unconfirmed reader lease');
     is_deeply($result, [], 'HTTP failure leaves this provider neutral');
 }
+{
+    no warnings 'redefine';
+    my ($result, $released, $http_started);
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Slim::Networking::SimpleAsyncHTTP::new = sub { $http_started++; die 'HTTP must not start' };
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    my $resource = {kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot',generation=>'digest'}};
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        $_[2]{register_resource_lease_v1}->({durable=>1, guard=>{}, resources=>[$resource], artifacts=>[], release=>sub { $released++ }});
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], artifacts=>[], resources_v3=>[$resource]};
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(undef, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[{key=>'strength',guidance_channel=>'rating'}]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{strength=>90}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.9}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result = shift });
+    is($http_started || 0, 0, 'unavailable mixer port starts no native HTTP request');
+    is($released || 0, 1, 'lease is released when the native reader provably never started');
+    is_deeply($result, [], 'unavailable mixer remains neutral');
+}
 
 done_testing();

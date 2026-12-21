@@ -2144,7 +2144,10 @@ sub _guidanceHostCapabilitiesAsync {
 
 sub _scoreGuidanceThroughMixerAsync {
     my ($port, $config, $request, $policy, $provider, $cb, $lease_id) = @_;
-    return $cb->({valid=>0, signals=>[], diagnostic=>'native mixer port is unavailable'})
+    # No HTTP request (and therefore no native reader) can have started here.
+    # Preserve that local proof so an already-held snapshot lease can settle.
+    return $cb->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'not_started',
+        valid=>0, signals=>[], diagnostic=>'native mixer port is unavailable'})
         unless defined $port && $port =~ /^\d+$/ && $port > 0;
     if (ref($config) eq 'HASH' && ref($config->{resources_v3}) eq 'ARRAY'
             && (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
