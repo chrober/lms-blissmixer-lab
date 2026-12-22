@@ -94,12 +94,17 @@ sub profile {
         } else {
             $entry->{adjustment} += $contribution;
         }
-        push @{$entry->{contributions}}, {channel=>$channel, score=>$score, confidence=>$confidence,
+        my $trace = {channel=>$channel, score=>$score, confidence=>$confidence,
             policy=>'bounded_influence', interpretation=>$scoring->{interpretation},
             confidence_handling=>$scoring->{confidence}, combination=>$scoring->{combination},
             effective_score=>$interpreted, policy_weight=>$scoring->{weight},
             contribution=>$contribution, explanations=>ref($signal->{explanations}) eq 'ARRAY'
                 ? $signal->{explanations} : []};
+        # A bounded sum is clamped as a whole; only independent adjustments
+        # have a meaningful per-channel multiplier.
+        $trace->{applied_multiplier} = exp(log(10) * $contribution)
+            if $scoring->{combination} eq 'independent';
+        push @{$entry->{contributions}}, $trace;
     }
     for my $entry (values %{$profile->{by_candidate}}) {
         my $adjustment = $entry->{adjustment};

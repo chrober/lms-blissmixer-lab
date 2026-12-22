@@ -52,7 +52,13 @@ my $generic = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('fixture
     {candidate_id=>'b', channel=>'artist', scope=>'global', score=>0.2, confidence=>0.8},
     {candidate_id=>'b', channel=>'track', scope=>'global', score=>0.5, confidence=>0.8},
 ]});
-my $legacy_weight = Plugins::BlissMixerLab::ListenBrainzSelection::weight($legacy, $tracks[1], {});
+my %legacy_combined_entry;
+my $legacy_weight = Plugins::BlissMixerLab::ListenBrainzSelection::weight($legacy, $tracks[1], \%legacy_combined_entry);
 cmp_ok(abs(($generic->{by_candidate}{b}{weight} || 0) - $legacy_weight), '<', 1e-10,
     'declared presence and independent score policies reproduce the existing combined artist and track weight');
+my %contributions = map { $_->{channel} => $_ } @{$generic->{by_candidate}{b}{contributions}};
+cmp_ok(abs(($contributions{artist}{applied_multiplier} || 0) - $legacy_combined_entry{listenbrainz_artist_weight}),
+    '<', 1e-10, 'generic artist trace retains the legacy per-channel multiplier');
+cmp_ok(abs(($contributions{track}{applied_multiplier} || 0) - $legacy_combined_entry{listenbrainz_track_weight}),
+    '<', 1e-10, 'generic track trace retains the legacy per-channel multiplier');
 done_testing();

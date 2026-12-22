@@ -25,6 +25,8 @@ my $trace = $profile->{by_candidate}{a}{contributions}[0];
 is_deeply([@$trace{qw(policy interpretation confidence_handling combination effective_score policy_weight)}],
     ['bounded_influence', 'signed_score', 'multiply', 'bounded_sum', 0.8, 0.5],
     'bounded contribution retains its scoring semantics for generic diagnostics');
+ok(!exists $trace->{applied_multiplier},
+    'a jointly clamped bounded sum does not claim an independent multiplier');
 is_deeply(Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
     'third-party', ['a'], $policy, {valid=>0}), {provider_id=>'third-party', by_candidate=>{}},
     'failed provider is neutral');
