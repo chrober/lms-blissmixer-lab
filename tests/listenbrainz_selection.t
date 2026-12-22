@@ -39,4 +39,20 @@ my $disabled = Plugins::BlissMixerLab::ListenBrainzSelection::prepare(\@tracks, 
     { artist_strategy => 'bounded_influence', artist_level => 0, track_guidance => 0 });
 is(Plugins::BlissMixerLab::ListenBrainzSelection::weight($disabled, $tracks[1], {}), 1,
     'zero influences remain neutral');
+
+my $legacy = Plugins::BlissMixerLab::ListenBrainzSelection::prepare(\@tracks,
+    {valid=>1, artist_candidates=>{b=>0.2}, track_candidates=>{b=>0.5}},
+    {artist_strategy=>'bounded_influence', artist_level=>80, track_guidance=>75});
+my $generic = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('fixture', [qw(a b c)], [
+    {channel=>'artist', policy=>'bounded_influence', weight=>0.8,
+        signal_interpretation=>'positive_presence', confidence_handling=>'ignore', combination=>'independent'},
+    {channel=>'track', policy=>'bounded_influence', weight=>0.75,
+        signal_interpretation=>'positive_score', confidence_handling=>'ignore', combination=>'independent'},
+], {valid=>1, v3_signals=>[
+    {candidate_id=>'b', channel=>'artist', scope=>'global', score=>0.2, confidence=>0.8},
+    {candidate_id=>'b', channel=>'track', scope=>'global', score=>0.5, confidence=>0.8},
+]});
+my $legacy_weight = Plugins::BlissMixerLab::ListenBrainzSelection::weight($legacy, $tracks[1], {});
+cmp_ok(abs(($generic->{by_candidate}{b}{weight} || 0) - $legacy_weight), '<', 1e-10,
+    'declared presence and independent score policies reproduce the existing combined artist and track weight');
 done_testing();

@@ -72,6 +72,11 @@ my $zero_target = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('thi
     {valid=>1, v3_signals=>[{candidate_id=>'b', channel=>'related', scope=>'global', score=>1, confidence=>1}]});
 ok(!exists($zero_target->{by_candidate}{b}) || $zero_target->{by_candidate}{b}{weight} == 1,
     'zero-weight target guidance cannot affect selection');
+my $target_ignoring_confidence = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('fixture', [qw(a b c)],
+    [{channel=>'related', policy=>'target_share', weight=>0.75, target_percent=>75, confidence_handling=>'ignore'}],
+    {valid=>1, v3_signals=>[{candidate_id=>'b', channel=>'related', scope=>'global', score=>0.2, confidence=>0}]});
+cmp_ok(abs(($target_ignoring_confidence->{by_candidate}{b}{weight} || 0) - 3.3 / sqrt(0.1)),
+    '<', 1e-10, 'an explicitly declared target policy may preserve legacy confidence handling');
 my $conflicting_targets = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('third-party', [qw(a b)], [
     {channel=>'related', policy=>'target_share', weight=>0.75, target_percent=>75},
     {channel=>'other', policy=>'target_share', weight=>0.5, target_percent=>50},
@@ -84,4 +89,16 @@ my $conflicting_targets = Plugins::BlissMixerLab::GenericGuidanceSelection::prof
 cmp_ok(abs(($conflicting_targets->{by_candidate}{b}{weight} || 0) - 10 ** 0.2), '<', 1e-10,
     'conflicting target shares are neutral while independent bounded guidance remains active');
 ok($conflicting_targets->{target_conflict}, 'conflicting targets remain visible for host diagnostics');
+for my $option (
+    {signal_interpretation=>'unknown'}, {confidence_handling=>'unknown'}, {combination=>'unknown'},
+) {
+    my $invalid = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('fixture', ['a'],
+        [{channel=>'rating', policy=>'bounded_influence', weight=>0.5, %$option}],
+        {valid=>1, v3_signals=>[{candidate_id=>'a', channel=>'rating', scope=>'global', score=>1, confidence=>1}]});
+    ok(!exists($invalid->{by_candidate}{a}), 'unknown scoring semantics are neutral rather than guessed');
+}
+my $invalid_target = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('fixture', [qw(a b)],
+    [{channel=>'related', policy=>'target_share', weight=>0.75, target_percent=>75, confidence_handling=>'unknown'}],
+    {valid=>1, v3_signals=>[{candidate_id=>'b', channel=>'related', scope=>'global', score=>1, confidence=>1}]});
+ok(!exists($invalid_target->{by_candidate}{b}), 'unknown target confidence handling is neutral');
 done_testing();

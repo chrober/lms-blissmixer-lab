@@ -40,13 +40,26 @@ sub profile {
         next unless ref($policy) eq 'HASH' && defined($policy->{channel}) && !ref($policy->{channel});
         if (($policy->{policy} || '') eq 'bounded_influence') {
             my $weight = _number($policy->{weight});
-            $weights{$policy->{channel}} = $weight if defined $weight;
+            # Host-side scoring choices; defaults preserve the existing generic
+            # behavior. These are not native wire-policy fields.
+            my $interpretation = exists($policy->{signal_interpretation}) ? $policy->{signal_interpretation} : 'signed_score';
+            my $confidence = exists($policy->{confidence_handling}) ? $policy->{confidence_handling} : 'multiply';
+            my $combination = exists($policy->{combination}) ? $policy->{combination} : 'bounded_sum';
+            next unless defined($weight) && defined($interpretation) && !ref($interpretation)
+                && $interpretation =~ /\A(?:signed_score|positive_score|positive_presence)\z/
+                && defined($confidence) && !ref($confidence) && $confidence =~ /\A(?:multiply|ignore)\z/
+                && defined($combination) && !ref($combination) && $combination =~ /\A(?:bounded_sum|independent)\z/;
+            $weights{$policy->{channel}} = {weight=>$weight, interpretation=>$interpretation,
+                confidence=>$confidence, combination=>$combination};
         } elsif (($policy->{policy} || '') eq 'target_share') {
             my $target = $policy->{target_percent};
             my $weight = _number($policy->{weight});
-            $targets{$policy->{channel}} = 0 + $target if defined($weight) && $weight > 0
+            my $confidence = exists($policy->{confidence_handling}) ? $policy->{confidence_handling} : 'multiply';
+            $targets{$policy->{channel}} = {percent=>0 + $target, confidence=>$confidence}
+                if defined($weight) && $weight > 0
                 && defined($target) && !ref($target)
-                && $target =~ /\A\d+\z/ && $target > 0 && $target <= 100;
+                && $target =~ /\A\d+\z/ && $target > 0 && $target <= 100
+                && defined($confidence) && !ref($confidence) && $confidence =~ /\A(?:multiply|ignore)\z/;
         }
     }
     # Until joint target semantics exist, never combine multiple target goals.
@@ -66,12 +79,21 @@ sub profile {
         next unless defined($score) && defined($confidence) && $confidence >= 0;
         next if $seen{$candidate}{$channel}++;
         if (exists $targets{$channel}) {
-            $target_signals{$channel}{$candidate} = $signal if $score > 0 && $confidence > 0;
+            $target_signals{$channel}{$candidate} = $signal if $score > 0
+                && ($confidence > 0 || $targets{$channel}{confidence} eq 'ignore');
             next unless exists $weights{$channel};
         }
-        my $contribution = $score * $confidence * $weights{$channel};
+        my $scoring = $weights{$channel};
+        my $interpreted = $scoring->{interpretation} eq 'positive_presence' ? ($score > 0 ? 1 : 0)
+            : $scoring->{interpretation} eq 'positive_score' ? ($score > 0 ? $score : 0) : $score;
+        my $contribution = $interpreted * ($scoring->{confidence} eq 'multiply' ? $confidence : 1)
+            * $scoring->{weight};
         my $entry = $profile->{by_candidate}{$candidate} ||= {contributions=>[], adjustment=>0};
-        $entry->{adjustment} += $contribution;
+        if ($scoring->{combination} eq 'independent') {
+            $entry->{independent_adjustment} += $contribution;
+        } else {
+            $entry->{adjustment} += $contribution;
+        }
         push @{$entry->{contributions}}, {channel=>$channel, score=>$score, confidence=>$confidence,
             contribution=>$contribution, explanations=>ref($signal->{explanations}) eq 'ARRAY'
                 ? $signal->{explanations} : []};
@@ -80,18 +102,18 @@ sub profile {
         my $adjustment = $entry->{adjustment};
         $adjustment = 1 if $adjustment > 1;
         $adjustment = -1 if $adjustment < -1;
-        $entry->{weight} = exp(log(10) * $adjustment);
+        $entry->{weight} = exp(log(10) * ($adjustment + ($entry->{independent_adjustment} || 0)));
     }
     for my $channel (keys %targets) {
         my $signals = $target_signals{$channel} || {};
-        my $multiplier = target_share_multiplier($candidates, $signals, $targets{$channel});
+        my $multiplier = target_share_multiplier($candidates, $signals, $targets{$channel}{percent});
         for my $candidate (keys %$signals) {
             my $signal = $signals->{$candidate};
             my $entry = $profile->{by_candidate}{$candidate} ||= {contributions=>[], adjustment=>0, weight=>1};
             $entry->{weight} *= $multiplier;
             push @{$entry->{contributions}}, {channel=>$channel, score=>0 + $signal->{score},
                 confidence=>0 + $signal->{confidence}, contribution=>log($multiplier) / log(10),
-                policy=>'target_share', target_percent=>$targets{$channel},
+                policy=>'target_share', target_percent=>$targets{$channel}{percent},
                 explanations=>ref($signal->{explanations}) eq 'ARRAY' ? $signal->{explanations} : []};
         }
     }
