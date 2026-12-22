@@ -2748,7 +2748,7 @@ sub _genericGuidanceContexts {
         next unless $resolved->{valid} && $resolved->{enabled};
         my $effective = $resolved->{effective} || {};
         my $observe = $observers->{$id} ? 1 : 0;
-        my @policies;
+        my (@policies, %scoring_options);
         for my $control (@{$descriptor->{controls} || []}) {
             next unless ref($control) eq 'HASH' && $control->{key} && $control->{guidance_channel};
             my $policy = $control->{guidance_policy} || 'bounded_influence';
@@ -2756,24 +2756,33 @@ sub _genericGuidanceContexts {
                 my $mode = $effective->{$control->{guidance_mode_key} || ''} || 'target_share';
                 $policy = $mode;
             }
+            my $selection;
             if ($policy eq 'target_share') {
                 my $value = $effective->{$control->{key}};
                 next unless defined($value) && !ref($value) && $value =~ /^\d+$/
                     && $value <= 100 && ($value != 0 || $observe);
-                push @policies, {channel=>$control->{guidance_channel}, policy=>'target_share',
+                $selection = {channel=>$control->{guidance_channel}, policy=>'target_share',
                     weight=>$observe ? 0 : $value / 100, target_percent=>0 + $value};
-                next;
-            }
-            if ($policy ne 'bounded_influence') {
+            } elsif ($policy eq 'bounded_influence') {
+                my $value = $effective->{$control->{key}};
+                next unless defined($value) && !ref($value) && $value =~ /^-?\d+$/
+                    && $value >= -100 && $value <= 100 && ($value != 0 || $observe);
+                $selection = {channel=>$control->{guidance_channel}, policy=>'bounded_influence',
+                    weight=>$observe ? 0 : $value / 100};
+            } else {
                 $log->warn("Guidance provider $id: unsupported Lab policy $policy");
                 next;
             }
-            my $value = $effective->{$control->{key}};
-            next unless defined($value) && !ref($value) && $value =~ /^-?\d+$/
-                && $value >= -100 && $value <= 100 && ($value != 0 || $observe);
-            push @policies, {channel=>$control->{guidance_channel}, policy=>'bounded_influence', weight=>$observe ? 0 : $value / 100};
+            push @policies, $selection;
+            my %options;
+            for my $key (qw(signal_interpretation confidence_handling combination)) {
+                my $descriptor_key = 'guidance_' . $key;
+                $options{$key} = $control->{$descriptor_key} if exists $control->{$descriptor_key};
+            }
+            $scoring_options{$control->{guidance_channel}} = \%options if keys %options;
         }
         push @contexts, {provider=>$provider, resolved=>$resolved, policies=>\@policies,
+            (keys(%scoring_options) ? (scoring_options=>\%scoring_options) : ()),
             ($observe ? (mode=>'observe') : ())} if @policies;
     }
     return \@contexts;

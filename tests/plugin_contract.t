@@ -1093,7 +1093,9 @@ $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{l
     no warnings 'redefine';
     local *Plugins::BlissGuidance::Discovery::discover = sub { return {providers=>[
         {provider_id=>'third-party', available=>1, descriptor=>{native_spi=>{spi_version=>3}, controls=>[
-            {key=>'rating_strength', guidance_channel=>'personal_rating', guidance_policy=>'bounded_influence'}]}},
+            {key=>'rating_strength', guidance_channel=>'personal_rating', guidance_policy=>'bounded_influence',
+                guidance_signal_interpretation=>'positive_presence', guidance_confidence_handling=>'ignore',
+                guidance_combination=>'independent'}]}},
         {provider_id=>'disabled-provider', available=>1, descriptor=>{native_spi=>{spi_version=>3}, controls=>[]}},
     ]} };
     local *Plugins::BlissGuidance::Policy::resolve = sub { return {valid=>1, enabled=>1, effective=>{rating_strength=>70}} };
@@ -1103,6 +1105,16 @@ $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{l
     is(scalar(@$contexts), 1, 'enabled third-party v3 provider is discovered without its name being known');
     is_deeply($contexts->[0]{policies}, [{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.7}],
         'provider control resolves to a host-owned bounded policy');
+    is_deeply($contexts->[0]{scoring_options}, {personal_rating=>{signal_interpretation=>'positive_presence',
+        confidence_handling=>'ignore', combination=>'independent'}},
+        'provider-declared scoring interpretation is resolved separately from the native policy');
+    my $discovered_profiles;
+    Plugins::BlissMixerLab::GenericGuidanceRunner::run($contexts, ['a'], {
+        score=>sub { $_[1]->({valid=>1, v3_signals=>[
+            {candidate_id=>'a', channel=>'personal_rating', scope=>'global', score=>0.2, confidence=>0.8}]}) },
+    }, sub { $discovered_profiles = shift });
+    cmp_ok(abs(($discovered_profiles->[0]{by_candidate}{a}{weight} || 0) - 10 ** 0.7), '<', 1e-10,
+        'discovered generic scoring metadata affects the host profile without changing the wire policy');
 }
 {
     no warnings 'redefine';
