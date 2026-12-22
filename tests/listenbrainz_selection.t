@@ -61,4 +61,14 @@ cmp_ok(abs(($contributions{artist}{applied_multiplier} || 0) - $legacy_combined_
     '<', 1e-10, 'generic artist trace retains the legacy per-channel multiplier');
 cmp_ok(abs(($contributions{track}{applied_multiplier} || 0) - $legacy_combined_entry{listenbrainz_track_weight}),
     '<', 1e-10, 'generic track trace retains the legacy per-channel multiplier');
+my $generic_target = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('fixture', [qw(a b c)], [
+    {channel=>'artist', policy=>'target_share', weight=>0.75, target_percent=>75, confidence_handling=>'ignore'},
+], {valid=>1, v3_signals=>[
+    {candidate_id=>'b', channel=>'artist', scope=>'global', score=>0.2, confidence=>0.8},
+]});
+my %legacy_target_entry;
+Plugins::BlissMixerLab::ListenBrainzSelection::weight($target, $tracks[1], \%legacy_target_entry);
+cmp_ok(abs(($generic_target->{by_candidate}{b}{contributions}[0]{applied_multiplier} || 0)
+    - $legacy_target_entry{listenbrainz_artist_weight}), '<', 1e-10,
+    'generic target-share trace retains the legacy artist multiplier');
 done_testing();
