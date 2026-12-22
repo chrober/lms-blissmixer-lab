@@ -24,6 +24,19 @@ Plugins::BlissMixerLab::GenericGuidanceRunner::run(\@contexts, ['a'], {
 is_deeply(\@called, [qw(first failing second)], 'providers are scored once and a failure does not stop others');
 is(scalar @$answer, 2, 'successful provider profiles are retained');
 is($callbacks, 1, 'completion is delivered once despite duplicate provider callbacks');
+my $interpreted_context = {provider=>{provider_id=>'custom'},
+    policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.8}],
+    scoring_options=>{rating=>{signal_interpretation=>'positive_presence',
+        confidence_handling=>'ignore', combination=>'independent', weight=>-1}}};
+my $interpreted_profiles;
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([$interpreted_context], ['a'], {
+    score=>sub { $_[1]->({valid=>1, v3_signals=>[
+        {candidate_id=>'a', channel=>'rating', scope=>'global', score=>0.2, confidence=>0.8}]}) },
+}, sub { $interpreted_profiles = shift });
+cmp_ok(abs(($interpreted_profiles->[0]{by_candidate}{a}{weight} || 0) - 10 ** 0.8), '<', 1e-10,
+    'host scoring interpretation is applied without changing the native wire policy');
+is_deeply($interpreted_context->{policies}, [{channel=>'rating', policy=>'bounded_influence', weight=>0.8}],
+    'host-only scoring options cannot replace or mutate the native wire policy');
 my $recovered_profile;
 Plugins::BlissMixerLab::GenericGuidanceRunner::run([$contexts[0]], ['a'], {
     score=>sub { $_[1]->({valid=>1, v3_signals=>[

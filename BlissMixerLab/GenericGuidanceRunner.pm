@@ -32,6 +32,17 @@ sub run {
                 # The native request retains its real policy; this local copy
                 # extracts raw observations without contributing to selection.
                 my $policies = $context->{policies};
+                my $options = $context->{scoring_options};
+                if (ref($policies) eq 'ARRAY' && ref($options) eq 'HASH') {
+                    $policies = [map {
+                        my $policy = $_;
+                        my $channel = ref($policy) eq 'HASH' ? $policy->{channel} : undef;
+                        my $extra = defined($channel) && !ref($channel) ? $options->{$channel} : undef;
+                        ref($policy) eq 'HASH' && ref($extra) eq 'HASH'
+                            ? {%$policy, map { exists($extra->{$_}) ? ($_=>$extra->{$_}) : () }
+                                qw(signal_interpretation confidence_handling combination)} : $policy
+                    } @$policies];
+                }
                 if (($context->{mode} || '') eq 'observe' && ref($policies) eq 'ARRAY') {
                     $policies = [map {
                         ref($_) eq 'HASH' && ($_->{policy} || '') eq 'target_share'
