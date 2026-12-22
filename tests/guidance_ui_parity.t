@@ -24,12 +24,12 @@ my @assets = (
     [
         'Plugins/BlissGuidance/SettingsModel.pm',
         'BlissMixerLab/Plugins/BlissGuidance/SettingsModel.pm',
-        'e5eeb1ef1d2dd42badb0af8050e83606822e7ff1619530d1ca9d642abb27f452',
+        '0f9718d4325a071fb9b9480b04d4f23885994136b3209ae5318c73f4514f224b',
     ],
     [
         'HTML/settings/guidance-provider-controls.html',
         'BlissMixerLab/HTML/EN/plugins/BlissGuidance/settings/guidance-provider-controls.html',
-        '58233031bb6895ad5c2118ec4be442a42d762de1e5ceaa00f982cb9ac169f38d',
+        '5c00893c6005103d66cc70fc430381306746dc1727aad09551110a8d0baaa8c6',
     ],
     [
         'HTML/settings/guidance-provider-controls.js',

@@ -134,6 +134,19 @@ sub _section {
         };
     }
 
+    # Providers may opt into the same boxed grouping as their own settings page.
+    # Boundaries are computed after filtering out controls unavailable to hosts.
+    for my $i (0 .. $#controls) {
+        my $control = $controls[$i];
+        next unless $control->{group_label_token} && $control->{group_description_token};
+        $control->{group_box_start} = 1 if !$i
+            || ($controls[$i - 1]{group_label_token} || '') ne $control->{group_label_token}
+            || ($controls[$i - 1]{group_description_token} || '') ne $control->{group_description_token};
+        $control->{group_box_end} = 1 if $i == $#controls
+            || ($controls[$i + 1]{group_label_token} || '') ne $control->{group_label_token}
+            || ($controls[$i + 1]{group_description_token} || '') ne $control->{group_description_token};
+    }
+
     my $display_name = $descriptor->{display_name} || $provider_id;
     return {
         provider_id => $provider_id,

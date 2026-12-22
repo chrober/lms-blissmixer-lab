@@ -5,8 +5,9 @@ This directory is a source-only copy of
 commit `4f001e3`.
 
 `Discovery.pm` additionally includes the scoring-metadata validation from
-shared-host commit `09983c0`; the rest of the bundle has not been refreshed
-as part of that change.
+shared-host commit `09983c0`. `SettingsModel.pm` and the settings template
+include boxed-group support from shared-host commit `30c6b5a`. The remainder
+of the bundle has not been refreshed as part of these changes.
 
 It is bundled so the Lab release has no hidden Lyrion-plugin dependency. Refresh
 it reproducibly from the authoritative checkout with:

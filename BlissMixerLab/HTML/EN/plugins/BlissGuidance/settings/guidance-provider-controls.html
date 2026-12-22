@@ -26,7 +26,12 @@
   [% END %]
   <div id="guidance-provider-controls-[% provider.provider_id | html %]" class="[% UNLESS provider.enabled %]hidden[% END %]">
     [% FOREACH control IN provider.controls %]
-      [% IF control.group_heading_token %][% IF loop.count > 1 %]<br/><hr style="opacity:0.4" class="sub-sep"/><br/>[% END %]<h4>[% control.group_heading_token | string %]</h4>[% END %]
+      [% IF control.group_box_start %]
+        <div class="settingSection"><div class="settingGroup"><div class="prefHead">[% control.group_label_token | string %]</div><div class="prefs">
+          <div class="prefDesc">[% control.group_description_token | string %]</div>
+      [% ELSIF !control.group_description_token %]
+        [% IF control.group_heading_token %][% IF loop.count > 1 %]<br/><hr style="opacity:0.4" class="sub-sep"/><br/>[% END %]<h4>[% control.group_heading_token | string %]</h4>[% END %]
+      [% END %]
       [% SET control_step = control.step || 1 %]
       [% WRAPPER settingGroup title=control.label_token desc=control.help_token %]
         [% IF control.type == 'boolean' %]
@@ -46,6 +51,7 @@
           <button type="button" class="stdclick" data-guidance-inherited-field="[% control.field_name | html %]" data-guidance-inherited-marker="[% control.inherit_field_name | html %]" data-guidance-dirty-marker="[% control.dirty_field_name | html %]" data-guidance-inherited-value="[% control.inherited | html %]" data-guidance-origin="guidance-origin-[% control.field_name | html %]" data-guidance-inherit-button="guidance-inherit-button-[% control.field_name | html %]" data-guidance-inherited-origin="[% control.inherited_origin | html %]" data-guidance-inherited-origin-label="[% control.inherited_origin_label_token | string %]" data-guidance-host-origin="host_override" data-guidance-host-origin-label="[% IF control.host_origin_label %][% control.host_origin_label | html %][% ELSE %][% guidance_ui.host_origin_token | string %][% END %]" data-guidance-origin-pending="[% IF control.origin_pending_label %][% control.origin_pending_label | html %][% ELSE %][% guidance_ui.origin_pending_token | string %][% END %]"[% UNLESS provider.available && provider.policy_valid %] disabled[% END %]>[% IF control.reset_label %][% control.reset_label | html %][% ELSE %][% guidance_ui.reset_token | string %][% END %]</button>
         </span>
       [% END %]
+      [% IF control.group_box_end %]&nbsp;</div></div></div>[% END %]
     [% END %]
   </div>
 [% END %]
