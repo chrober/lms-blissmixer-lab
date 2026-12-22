@@ -95,6 +95,9 @@ sub profile {
             $entry->{adjustment} += $contribution;
         }
         push @{$entry->{contributions}}, {channel=>$channel, score=>$score, confidence=>$confidence,
+            policy=>'bounded_influence', interpretation=>$scoring->{interpretation},
+            confidence_handling=>$scoring->{confidence}, combination=>$scoring->{combination},
+            effective_score=>$interpreted, policy_weight=>$scoring->{weight},
             contribution=>$contribution, explanations=>ref($signal->{explanations}) eq 'ARRAY'
                 ? $signal->{explanations} : []};
     }
@@ -114,6 +117,7 @@ sub profile {
             push @{$entry->{contributions}}, {channel=>$channel, score=>0 + $signal->{score},
                 confidence=>0 + $signal->{confidence}, contribution=>log($multiplier) / log(10),
                 policy=>'target_share', target_percent=>$targets{$channel}{percent},
+                confidence_handling=>$targets{$channel}{confidence}, applied_multiplier=>$multiplier,
                 explanations=>ref($signal->{explanations}) eq 'ARRAY' ? $signal->{explanations} : []};
         }
     }

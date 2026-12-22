@@ -21,6 +21,10 @@ ok(!exists $profile->{by_candidate}{c}, 'missing evidence remains neutral');
 ok(!exists $profile->{by_candidate}{intruder}, 'provider cannot add an ineligible candidate');
 is($profile->{by_candidate}{a}{contributions}[0]{explanations}[0]{message_key}, 'rating.observed',
     'structured provider explanation is retained for reporting');
+my $trace = $profile->{by_candidate}{a}{contributions}[0];
+is_deeply([@$trace{qw(policy interpretation confidence_handling combination effective_score policy_weight)}],
+    ['bounded_influence', 'signed_score', 'multiply', 'bounded_sum', 0.8, 0.5],
+    'bounded contribution retains its scoring semantics for generic diagnostics');
 is_deeply(Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
     'third-party', ['a'], $policy, {valid=>0}), {provider_id=>'third-party', by_candidate=>{}},
     'failed provider is neutral');
@@ -60,6 +64,9 @@ my $target_profile = Plugins::BlissMixerLab::GenericGuidanceSelection::profile(
         {candidate_id=>'outside', channel=>'related', scope=>'global', score=>1, confidence=>1},
         {candidate_id=>'b', channel=>'rating', scope=>'global', score=>0.4, confidence=>1},
     ]});
+cmp_ok(abs(($target_profile->{by_candidate}{b}{contributions}[1]{applied_multiplier} || 0)
+    - 3.3 / sqrt(0.1)), '<', 1e-10,
+    'target-share trace retains the applied multiplier for generic diagnostics');
 cmp_ok(abs(($target_profile->{by_candidate}{b}{weight} || 0) - (3.3 / sqrt(0.1)) * 10 ** 0.2),
     '<', 1e-10, 'generic target share combines with bounded guidance inside the admitted pool');
 ok(!exists $target_profile->{by_candidate}{outside}, 'target share cannot add an ineligible candidate');
