@@ -267,6 +267,18 @@ sub _validate_descriptor {
         return 'control guidance_channel is invalid'
             if exists $control->{guidance_channel}
                 && $control->{guidance_channel} !~ /^[a-z][a-z0-9_]{1,63}$/;
+        my %scoring_fields = (
+            guidance_signal_interpretation => qr/\A(?:signed_score|positive_score|positive_presence)\z/,
+            guidance_confidence_handling => qr/\A(?:multiply|ignore)\z/,
+            guidance_combination => qr/\A(?:bounded_sum|independent)\z/,
+        );
+        for my $field (keys %scoring_fields) {
+            next unless exists $control->{$field};
+            return 'control scoring metadata is invalid'
+                unless $control->{type} eq 'integer' && exists($control->{guidance_channel})
+                    && defined($control->{$field}) && !ref($control->{$field})
+                    && $control->{$field} =~ $scoring_fields{$field};
+        }
     }
     my $native = $descriptor->{native_spi};
     return 'native_spi is not an object' unless ref($native) eq 'HASH';
