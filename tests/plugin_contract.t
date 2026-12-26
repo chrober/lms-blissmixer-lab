@@ -1400,6 +1400,29 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
 }
 {
     no warnings 'redefine';
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {PRIVATE_PROVIDER_KEY=>'secret'} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub { {id=>'third-party-native', spi_version=>3} };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub { die 'private environment must not use shared HTTP' };
+    my ($environment, $profiles);
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughOneShotAsync = sub {
+        my ($config, $request, $effective, $provider, $env, $done) = @_;
+        $environment = $env;
+        $done->({valid=>1, v3_signals=>[{candidate_id=>'track-match', channel=>'rating',
+            scope=>'global', score=>1, confidence=>1}]});
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}},
+        policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.8}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $profiles = shift });
+    is($environment->{PRIVATE_PROVIDER_KEY}, 'secret', 'provider-specific environment uses the isolated native transport');
+    ok($profiles->[0]{by_candidate}{'track-match'}{weight} > 1, 'isolated provider signals still influence the admitted pool');
+}
+{
+    no warnings 'redefine';
     my $built = 0;
     local *Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context = sub { $built++; die 'unexpected' };
     my $result;
