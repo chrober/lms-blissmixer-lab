@@ -1079,6 +1079,30 @@ is_deeply(
 $Plugins::LastFmGuidance::Plugin::source = 'lastmix';
 {
     no warnings 'redefine';
+    local *Plugins::BlissGuidance::Discovery::discover = sub { return {providers=>[{
+        provider_id=>'lastfm', available=>1, descriptor=>{native_spi=>{spi_version=>3}, controls=>[
+            {key=>'artist_level', guidance_channel=>'performer', guidance_policy=>'bounded_influence',
+                guidance_signal_interpretation=>'positive_presence', guidance_confidence_handling=>'ignore',
+                guidance_combination=>'independent'},
+        ]},
+    }]} };
+    local *Plugins::BlissGuidance::Policy::resolve = sub {
+        return {valid=>1, enabled=>1, effective=>{artist_level=>80, source=>'api_key'}};
+    };
+    local $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state} = {
+        schema_version=>1, providers=>{lastfm=>{enabled=>1}}};
+    my $contexts = Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts();
+    is(scalar @$contexts, 1, 'Last.fm uses generic v3 discovery');
+    my $legacy = {enabled=>1, source=>'api_key', artist_level=>80, artist_strategy=>'bounded_influence', track_guidance=>25};
+    ok(!Plugins::BlissMixerLab::Plugin::_legacyLastFmForGeneric($legacy, $contexts)->{enabled},
+        'generic Last.fm is not scored a second time by the legacy path');
+    local *Plugins::BlissMixerLab::Plugin::_lastfmGuidanceContext = sub { $legacy };
+    local *Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts = sub { $contexts };
+    is_deeply(Plugins::BlissMixerLab::Plugin::_guidanceProcessEnvironment(), {},
+        'generic Last.fm credentials are not inherited by the shared mixer');
+}
+{
+    no warnings 'redefine';
     local *Plugins::BlissGuidance::Discovery::discover = sub {
         return { providers => [{provider_id => 'listenbrainz', available => 1}] };
     };
