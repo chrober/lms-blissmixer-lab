@@ -1893,7 +1893,8 @@ SKIP: {
             my ($config, $request, $effective, $source, $environment, $done) = @_;
             $private_environment = $environment;
             my $wire = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $source);
-            $serialized_request = JSON::PP::encode_json($wire);
+            $serialized_request = eval { JSON::PP::encode_json($wire) };
+            diag('direct request encoding failed: ' . $@) if $@;
             my $worker = eval { Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$cache_dir,
                 program=>$mixer, request=>$wire, environment=>$environment) };
             unless ($worker) { diag('direct worker start failed: ' . ($@ || 'unknown')); return $done->({valid=>0}) }
