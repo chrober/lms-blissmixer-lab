@@ -1600,6 +1600,75 @@ SKIP: {
         'static weights', undef, 0, 0, undef, $target_profiles), ['track-match'],
         'the calibrated real-provider target changes selection inside the admitted pool');
 }
+SKIP: {
+    my $endpoint = $ENV{BLISS_LAB_V3_FIXTURE_URL};
+    my $binary = $ENV{BLISS_LAB_V3_LISTENBRAINZ};
+    my $provider_root = $ENV{BLISS_LAB_V3_LISTENBRAINZ_LYRION};
+    skip 'set the real mixer URL, native ListenBrainz binary and Lyrion provider checkout', 5
+        unless $endpoint && $binary && $provider_root;
+    require HTTP::Tiny;
+    require Digest::SHA;
+    my $provider_file = "$provider_root/ListenBrainzGuidance/Provider.pm";
+    require $provider_file;
+    my $descriptor = Plugins::ListenBrainzGuidance::Provider::guidance_provider_descriptor_v1();
+    my $artifact_dir = tempdir(CLEANUP=>1);
+    my $artifact = File::Spec->catfile($artifact_dir, 'evidence.json');
+    my $evidence = JSON::PP::encode_json({schema_version=>1, edges=>[
+        {source=>{kind=>'artist', id=>'seed-1'}, resolved_candidate_id=>'track-match', raw_score=>0.8, identity_confidence=>1},
+        {source=>{kind=>'track', id=>'seed-1'}, resolved_candidate_id=>'track-match', raw_score=>0.5, identity_confidence=>1},
+    ]});
+    open my $artifact_fh, '>:raw', $artifact or die $!;
+    print {$artifact_fh} $evidence or die $!;
+    close $artifact_fh or die $!;
+    my $sha = Digest::SHA::sha256_hex($evidence);
+    my $provider = {provider_id=>'listenbrainz', available=>1, descriptor=>$descriptor,
+        defaults=>{map { $_->{key} => $_->{factory_default} } @{$descriptor->{controls}}}};
+    no warnings 'redefine';
+    local *Plugins::BlissGuidance::Discovery::discover = sub { {providers=>[$provider]} };
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub { {
+        id=>'listenbrainz-guidance', spi_version=>3, program=>$binary, timeout_ms=>10000,
+        options=>{acquisition_mode=>'artifact'}, resources=>[],
+        artifacts=>[{kind=>'resolved-lastfm-evidence-v1', path=>$artifact, sha256=>$sha}],
+    } };
+    my $last_response;
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        my ($port, $config, $request, $effective, $source, $done) = @_;
+        my $wire = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $source);
+        my $response = HTTP::Tiny->new(timeout=>15, no_proxy=>['127.0.0.1'])->post($endpoint, {
+            headers=>{'content-type'=>'application/json'}, content=>JSON::XS->new->encode($wire),
+        });
+        $last_response = $response->{content};
+        my $result = $response->{success} ? eval { JSON::PP::decode_json($response->{content}) } : undef;
+        $done->($result || {valid=>0});
+    };
+    local $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state} = {
+        schema_version=>1, providers=>{listenbrainz=>{enabled=>1, overrides=>{
+            listenbrainz_artist_mode=>'bounded_influence', listenbrainz_artist_level=>80,
+            listenbrainz_track_influence=>75}}}};
+    my $contexts = Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts();
+    is(scalar @$contexts, 1, 'real ListenBrainz descriptor is discovered through the generic path');
+    my $profiles;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, $contexts,
+        [TestTrack->new('seed-track',0,'Seed','Seed')], \@lastfm_track_candidates,
+        {}, sub { 1 }, sub { $profiles = shift });
+    ok($profiles && @$profiles && $profiles->[0]{by_candidate}{'track-match'},
+        'real mixer and native ListenBrainz return a generic candidate profile')
+        or diag('native response: ' . ($last_response || 'empty'));
+    my $report = $profiles && @$profiles ? $profiles->[0]{similarity_report} : undef;
+    is(Plugins::BlissMixerLab::GenericSimilarityPresentation::tier($report, 'track-match'), 'listenbrainz (a+t)',
+        'real native artist and track evidence retains the compact tier');
+    my $weight = $profiles && @$profiles ? $profiles->[0]{by_candidate}{'track-match'}{weight} : 0;
+    cmp_ok(abs(($weight || 0) - 10 ** 1.175), '<', 1e-8,
+        'real native evidence has the established combined weight');
+    is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
+        'static weights', undef, 0, 0, undef, $profiles), ['track-match'],
+        'real native guidance affects only the host-admitted candidates');
+}
 {
     local $TestLog::DEBUG_ENABLED = 1;
     local @TestLog::DEBUG_LINES;

@@ -44,3 +44,53 @@ jobs:
           ln -s ../BlissMixerLab Plugins/BlissMixerLab
       - name: Run plugin regression tests
         run: prove -l tests
+
+  real-v3-provider:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/guidance-spi-v3'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: chrober/bliss-mixer
+          ref: 3f185c0400090ce07aa53af053237e71cc8f27b8
+          path: integration/mixer
+      - uses: actions/checkout@v7
+        with:
+          repository: chrober/bliss-guidance-listenbrainz
+          ref: 5880e3b2180c9998c1022fad0e941cf3583ce981
+          path: integration/native-listenbrainz
+      - uses: actions/checkout@v7
+        with:
+          repository: chrober/lms-guidance-listenbrainz
+          ref: f4d850073495a2ca1ec75e151fd2a2e6b46c8604
+          path: integration/lyrion-listenbrainz
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - name: Install host test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libarchive-zip-perl libdbi-perl libdbd-sqlite3-perl libfile-slurp-perl libjson-xs-perl libproc-background-perl liburi-perl
+      - name: Build native mixer and provider
+        run: |
+          cargo build --locked --manifest-path integration/mixer/Cargo.toml
+          cargo build --locked --manifest-path integration/native-listenbrainz/Cargo.toml
+      - name: Run isolated real-provider integration
+        run: |
+          set -euo pipefail
+          mkdir -p Plugins
+          ln -s ../BlissMixerLab Plugins/BlissMixerLab
+          python3 tests/fixtures/create_bliss_db.py "$RUNNER_TEMP/bliss-fixture.sqlite"
+          integration/mixer/target/debug/bliss-mixer --address 127.0.0.1 --port 19357 --db "$RUNNER_TEMP/bliss-fixture.sqlite" >"$RUNNER_TEMP/mixer.log" 2>&1 &
+          mixer_pid=$!
+          trap 'kill "$mixer_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:19357/api/ready >/dev/null; then break; fi
+            if ! kill -0 "$mixer_pid" 2>/dev/null; then cat "$RUNNER_TEMP/mixer.log"; exit 1; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:19357/api/ready >/dev/null
+          export BLISS_LAB_V3_FIXTURE_URL=http://127.0.0.1:19357/api/guidance/score
+          export BLISS_LAB_V3_PYTHON="$(command -v python3)"
+          export BLISS_LAB_V3_LISTENBRAINZ="$PWD/integration/native-listenbrainz/target/debug/bliss-guidance-listenbrainz"
+          export BLISS_LAB_V3_LISTENBRAINZ_LYRION="$PWD/integration/lyrion-listenbrainz"
+          perl tests/plugin_contract.t
