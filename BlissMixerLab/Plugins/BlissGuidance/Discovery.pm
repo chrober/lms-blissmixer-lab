@@ -301,6 +301,33 @@ sub _validate_descriptor {
     if (exists $descriptor->{presentation}) {
         my $presentation = $descriptor->{presentation};
         return 'presentation must be an object' unless ref($presentation) eq 'HASH';
+        if (exists $presentation->{listening_history_logging}) {
+            my $history = $presentation->{listening_history_logging};
+            return 'history presentation is invalid' unless ref($history) eq 'HASH'
+                && ref($history->{channels}) eq 'HASH' && keys %{$history->{channels}}
+                && ref($history->{controls}) eq 'HASH' && ref($history->{families}) eq 'HASH';
+            my %roles = map { $_=>1 } qw(playcount last_played library_age album_playcount
+                artist_playcount album_last_played artist_last_played);
+            my %control_roles = map { $_=>1 } qw(playcount_influence last_played_influence library_age_influence
+                album_playcount_influence artist_playcount_influence album_last_played_influence
+                artist_last_played_influence last_played_horizon_days library_age_horizon_days);
+            my (%seen_channels, %seen_controls);
+            for my $role (keys %{$history->{channels}}) {
+                my $channel = $history->{channels}{$role};
+                return 'history presentation channel is invalid' unless $roles{$role}
+                    && defined($channel) && !ref($channel) && $native_channels{$channel} && !$seen_channels{$channel}++;
+            }
+            for my $role (keys %{$history->{controls}}) {
+                my $key = $history->{controls}{$role};
+                return 'history presentation control is invalid' unless $control_roles{$role}
+                    && defined($key) && !ref($key) && $keys{$key} && !$seen_controls{$key}++;
+            }
+            for my $family (keys %{$history->{families}}) {
+                my $role = $history->{families}{$family};
+                return 'history presentation family is invalid' unless $family =~ /\A[a-z0-9_]{1,64}\z/
+                    && defined($role) && !ref($role) && $role =~ /\Alistening_(?:playcount|last_played)\z/;
+            }
+        }
         if (exists $presentation->{similarity_logging}) {
             my $logging = $presentation->{similarity_logging};
             return 'similarity presentation must be an object' unless ref($logging) eq 'HASH';

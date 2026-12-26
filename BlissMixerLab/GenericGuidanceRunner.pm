@@ -71,6 +71,10 @@ sub run {
                     ? Plugins::BlissMixerLab::GenericSimilarityPresentation::profile(
                         $profile->{presentation}{similarity_logging}, $policies, $profile) : undef;
                 $profile->{similarity_report} = $similarity if $similarity;
+                if (ref($ops->{history_profile}) eq 'CODE') {
+                    my $history = eval { $ops->{history_profile}->($context, $result) };
+                    $profile->{history_report} = $history if ref($history) eq 'HASH';
+                }
                 # The second completion value is diagnostic only and must never
                 # enter the selection profiles returned as the first value.
                 if (($context->{mode} || '') eq 'observe') {
@@ -78,7 +82,7 @@ sub run {
                         if ref($result->{diagnostics}) eq 'HASH';
                     push @observations, $profile;
                 } else {
-                    push @profiles, $profile if keys(%{$profile->{by_candidate}}) || $similarity;
+                    push @profiles, $profile if keys(%{$profile->{by_candidate}}) || $similarity || $profile->{history_report};
                 }
             }
             $next->() if $next;

@@ -585,6 +585,18 @@ JSON
 );
 cmp_ok($trace_profile->{by_url}{'file:///candidate.flac'}{aggregate_guidance}{album_playcount}{contribution} || 0,
     '==', 1e-8, 'scientific-notation family contributions survive the native trace');
+my $history_adapter = Plugins::BlissMixerLab::GuidanceProviderAdapter->can('profile_from_generic_history');
+ok($history_adapter, 'generic listening-history presentation is available without a provider-name branch');
+my $generic_history = $history_adapter ? $history_adapter->({
+    channels=>{playcount=>'third_party_count'}, controls=>{playcount_influence=>'count_bias'},
+    families=>{custom_counts=>'listening_playcount'},
+}, [$handoff_track], {count_bias=>-80}, decode_json(<<'JSON'), 123) : undef;
+{"valid":1,"signals":[{"candidate_id":"file:///candidate.flac","channel":"third_party_count","score":-1,"confidence":1,"observation":{"playcount":2,"guidance_family_v1":"custom_counts"}}],"selection_trace":{"trace_version":"selection_trace_v1","provider_id":"third-party-native","candidates":[{"candidate_id":"file:///candidate.flac","guidance":[{"channel":"third_party_count","contribution":0.8,"observation":{"playcount":2,"guidance_family_v1":"custom_counts"}}]}]}}
+JSON
+is($generic_history && $generic_history->{by_url}{'file:///candidate.flac'}{playcount}, 2,
+    'provider-declared observation role preserves raw history for the existing formatter');
+cmp_ok(abs(($generic_history->{by_url}{'file:///candidate.flac'}{playcount_weight} || 0) - 10 ** 0.8), '<', 1e-9,
+    'provider-declared family role preserves the native bounded weight');
 for my $invalid ('NaN', 'Inf', '1e', '1x', [], undef) {
     ok(!Plugins::BlissMixerLab::GuidanceProviderAdapter::_is_numeric_score($invalid),
         'invalid score is rejected');

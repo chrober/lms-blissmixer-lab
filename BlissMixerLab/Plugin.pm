@@ -2223,6 +2223,15 @@ sub _runGenericGuidance {
     my @ids = map { $_->{candidate_id} } @{$job->{candidates}};
     Plugins::BlissMixerLab::GenericGuidanceRunner::run($contexts, \@ids, {
         is_current=>$still_current,
+        history_profile=>sub {
+            my ($context, $result) = @_;
+            my $descriptor = $context->{provider}{descriptor};
+            my $presentation = ref($descriptor) eq 'HASH' ? $descriptor->{presentation} : undef;
+            my $metadata = ref($presentation) eq 'HASH' ? $presentation->{listening_history_logging} : undef;
+            return unless ref($metadata) eq 'HASH';
+            return Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_generic_history(
+                $metadata, $tracks, $context->{resolved}{effective}, $result, int(time()));
+        },
         start_deadline=>sub {
             my ($timeout, $context) = @_;
             my $owner = {};

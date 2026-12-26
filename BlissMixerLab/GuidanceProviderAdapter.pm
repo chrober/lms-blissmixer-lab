@@ -321,6 +321,69 @@ sub has_active_influence {
     } keys %$effective;
 }
 
+# Optional standardized presentation for listening-history observations.
+# Provider identifiers and channel/control names are deliberately not fixed.
+sub profile_from_generic_history {
+    my ($metadata, $tracks, $effective, $result, $as_of) = @_;
+    return unless ref($metadata) eq 'HASH' && ref($metadata->{channels}) eq 'HASH'
+        && ref($metadata->{controls}) eq 'HASH' && ref($result) eq 'HASH' && $result->{valid};
+    my %channel_roles = map { $_=>1 } qw(playcount last_played library_age album_playcount
+        artist_playcount album_last_played artist_last_played);
+    my %control_roles = map { $_=>1 } qw(playcount_influence last_played_influence library_age_influence
+        album_playcount_influence artist_playcount_influence album_last_played_influence
+        artist_last_played_influence last_played_horizon_days library_age_horizon_days);
+    my (%roles, %policy, %control_seen);
+    for my $role (keys %{$metadata->{channels}}) {
+        my $channel = $metadata->{channels}{$role};
+        return unless $channel_roles{$role} && defined($channel) && !ref($channel)
+            && $channel =~ /\A[a-z][a-z0-9_]{1,63}\z/ && !$roles{$channel};
+        $roles{$channel} = $role;
+    }
+    return unless keys %roles;
+    $effective = {} unless ref($effective) eq 'HASH';
+    for my $role (keys %{$metadata->{controls}}) {
+        my $key = $metadata->{controls}{$role};
+        return unless $control_roles{$role} && defined($key) && !ref($key)
+            && $key =~ /\A[a-z][a-z0-9_]{1,63}\z/ && !$control_seen{$key}++;
+        $policy{$role} = $effective->{$key} if exists $effective->{$key};
+    }
+    my $families = $metadata->{families} || {};
+    return unless ref($families) eq 'HASH';
+    for my $key (keys %$families) {
+        return unless $key =~ /\A[a-z0-9_]{1,64}\z/ && defined($families->{$key})
+            && !ref($families->{$key}) && $families->{$key} =~ /\Alistening_(?:playcount|last_played)\z/;
+    }
+    my $remap = sub {
+        my $item = shift;
+        return unless ref($item) eq 'HASH' && defined($item->{channel}) && !ref($item->{channel})
+            && $roles{$item->{channel}};
+        my %copy = (%$item, channel=>$roles{$item->{channel}});
+        if (ref($copy{observation}) eq 'HASH') {
+            $copy{observation} = {%{$copy{observation}}};
+            my $family = $copy{observation}{guidance_family_v1};
+            $copy{observation}{guidance_family_v1} = $families->{$family}
+                if defined($family) && !ref($family) && exists $families->{$family};
+        }
+        return \%copy;
+    };
+    my %mapped = %$result;
+    $mapped{signals} = [grep { defined } map { $remap->($_) }
+        @{ref($result->{signals}) eq 'ARRAY' ? $result->{signals} : []}];
+    if (ref($result->{selection_trace}) eq 'HASH' && ref($result->{selection_trace}{candidates}) eq 'ARRAY') {
+        $mapped{selection_trace} = {%{$result->{selection_trace}}, candidates=>[map {
+            ref($_) eq 'HASH' ? {%$_, guidance=>[grep { defined } map { $remap->($_) }
+                @{ref($_->{guidance}) eq 'ARRAY' ? $_->{guidance} : []}]} : $_
+        } @{$result->{selection_trace}{candidates}}]};
+    }
+    if (ref($result->{diagnostics}) eq 'HASH' && ref($result->{diagnostics}{details}) eq 'HASH'
+            && ref($result->{diagnostics}{details}{source_by_channel}) eq 'HASH') {
+        my $sources = $result->{diagnostics}{details}{source_by_channel};
+        $mapped{diagnostics} = {%{$result->{diagnostics}}, details=>{%{$result->{diagnostics}{details}},
+            source_by_channel=>{map { $roles{$_} => $sources->{$_} } grep { $roles{$_} } keys %$sources}}};
+    }
+    return profile_from_native_result($tracks, \%policy, \%mapped, $as_of);
+}
+
 sub profile_from_native_result {
     my ($tracks, $effective, $result, $as_of) = @_;
     $tracks = [] unless ref($tracks) eq 'ARRAY';

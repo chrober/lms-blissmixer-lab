@@ -41,6 +41,16 @@ is(scalar @$no_match_profiles, 1, 'a successful similarity provider remains visi
 is_deeply(Plugins::BlissMixerLab::GenericSimilarityPresentation::summary(
     $no_match_profiles->[0]{similarity_report}, 2), ['Example artists=0/2 (bounded-influence=80%)'],
     'zero-match summary uses provider-owned roles and the selected policy');
+my $with_history;
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([$similarity_context], [qw(a b)], {
+    score=>sub { $_[1]->({valid=>1, v3_signals=>[{candidate_id=>'a', channel=>'related_performer',
+        scope=>'global', score=>1, confidence=>1}]}) },
+    history_profile=>sub { return {active=>1, marker=>'history-presentation'} },
+}, sub { $with_history=shift });
+is($with_history->[0]{history_report}{marker}, 'history-presentation',
+    'provider-neutral history presentation is attached without replacing generic scoring');
+cmp_ok(abs($with_history->[0]{by_candidate}{a}{weight} - 10 ** 0.8), '<', 1e-10,
+    'history presentation does not add a second adjustment');
 my (@called, $answer, $callbacks);
 Plugins::BlissMixerLab::GenericGuidanceRunner::run(\@contexts, ['a'], {
     score=>sub {
