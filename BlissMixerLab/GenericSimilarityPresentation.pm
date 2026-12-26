@@ -21,6 +21,7 @@ sub profile {
         return if $report->{roles}{$role}; # ambiguous presentation; fall back to generic reporting
         my $kind = $policy->{policy} || '';
         next unless $kind eq 'bounded_influence' || ($role eq 'artist' && $kind eq 'target_share');
+        return if $kind eq 'bounded_influence' && ($policy->{combination} || 'bounded_sum') ne 'independent';
         my $level = $kind eq 'target_share' ? $policy->{target_percent} : 100 * ($policy->{weight} || 0);
         next unless defined($level) && !ref($level) && $level > 0 && $level <= 100;
         $report->{roles}{$role} = {channel=>$policy->{channel}, policy=>$kind, level=>int($level + 0.5)};

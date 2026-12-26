@@ -4,8 +4,8 @@ This directory is a source-only copy of
 [`chrober/lms-bliss-guidance-host`](https://github.com/chrober/lms-bliss-guidance-host),
 commit `4f001e3`.
 
-`Discovery.pm` additionally includes scoring-metadata and host-budget
-validation through shared-host commit `431fa68`. `SettingsModel.pm` and the settings template
+`Discovery.pm` additionally includes scoring, host-budget and similarity
+presentation validation through shared-host commit `7fefca8`. `SettingsModel.pm` and the settings template
 include boxed-group support from shared-host commit `30c6b5a`. The remainder
 of the bundle has not been refreshed as part of these changes.
 

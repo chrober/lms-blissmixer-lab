@@ -38,6 +38,7 @@ use Plugins::BlissMixerLab::ListenBrainzSelection;
 use Plugins::BlissMixerLab::LocalLibrarySignals;
 use Plugins::BlissMixerLab::GuidanceProviderAdapter;
 use Plugins::BlissMixerLab::GenericGuidanceRunner;
+use Plugins::BlissMixerLab::GenericSimilarityPresentation;
 use Plugins::BlissMixerLab::RepeatIdentitySnapshot;
 use Plugins::BlissMixerLab::CandidateLibrarySnapshot;
 use Plugins::BlissMixerLab::LibraryPolicy;
@@ -2803,7 +2804,7 @@ sub _candidateSelectionSummaryDetails {
         $entries, $result, $poolSize, $lastfmArtists,
         $artistInfluence, $lastfmTarget,
         $trackMatchCount, $trackGuidance,
-        $playCountInfluence, $localSignals, $listenbrainzProfile,
+        $playCountInfluence, $localSignals, $listenbrainzProfile, $genericProfiles,
     ) = @_;
 
     my @details;
@@ -2837,6 +2838,12 @@ sub _candidateSelectionSummaryDetails {
                 scalar(grep { $_->{listenbrainz_track_match} } @$entries),
                 $poolSize, $listenbrainzProfile->{track_level});
         }
+    }
+
+    for my $profile (@{ref($genericProfiles) eq 'ARRAY' ? $genericProfiles : []}) {
+        next unless ref($profile) eq 'HASH' && $profile->{similarity_report};
+        push @details, @{Plugins::BlissMixerLab::GenericSimilarityPresentation::summary(
+            $profile->{similarity_report}, $poolSize)};
     }
 
     if ($playCountInfluence) {
@@ -2965,6 +2972,8 @@ sub _selectWeightedCandidates {
         $lastfmTarget, $random, $lastfmTracks, $trackGuidance, $strategy,
         $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile, $genericProfiles) = @_;
     $genericProfiles = [] unless ref($genericProfiles) eq 'ARRAY';
+    my @similarityReports = map { $_->{similarity_report} }
+        grep { ref($_) eq 'HASH' && ref($_->{similarity_report}) eq 'HASH' } @$genericProfiles;
     $trackGuidance ||= 0;
     $strategy ||= 'unknown';
     $artistInfluence ||= 0;
@@ -2985,7 +2994,7 @@ sub _selectWeightedCandidates {
             next unless ref($candidate) eq 'HASH' && defined($candidate->{weight});
             $weight *= $candidate->{weight};
             push @{$entry->{generic_guidance}}, {provider_id=>$profile->{provider_id},
-                presentation=>$profile->{presentation}, %$candidate};
+                presentation=>$profile->{presentation}, similarity_report=>$profile->{similarity_report}, %$candidate};
         }
         $weight *= Plugins::BlissMixerLab::ListenBrainzSelection::weight(
             $listenbrainzProfile, $track, $entry,
@@ -3063,10 +3072,11 @@ sub _selectWeightedCandidates {
             $entries, $result, $poolSize, $lastfmArtists,
             $artistInfluence, $lastfmTarget,
             $trackMatchCount, $trackGuidance,
-            $playCountInfluence, $localSignals, $listenbrainzProfile,
+            $playCountInfluence, $localSignals, $listenbrainzProfile, $genericProfiles,
         );
         for my $profile (@$genericProfiles) {
             next unless ref($profile) eq 'HASH' && ref($profile->{by_candidate}) eq 'HASH';
+            next if $profile->{similarity_report};
             my $id = $profile->{provider_id} || 'provider';
             $id =~ s/[^A-Za-z0-9._-]/_/g;
             push @$details, sprintf('%s=%d/%d (bounded-influence)',
@@ -3104,6 +3114,7 @@ sub _selectWeightedCandidates {
                     $log->debug('    Aggregate guidance contributions: ' . join(', ', @aggregate)) if @aggregate;
                 }
                 for my $generic (@{ref($entry->{generic_guidance}) eq 'ARRAY' ? $entry->{generic_guidance} : []}) {
+                    next if $generic->{similarity_report};
                     my $id = $generic->{provider_id} || 'provider';
                     $id =~ s/[^A-Za-z0-9._-]/_/g;
                     my $metadata = $generic->{presentation};
@@ -3138,6 +3149,13 @@ sub _selectWeightedCandidates {
                 my $cutoff = @$selected && defined $selected->[-1]->{key}
                     ? $selected->[-1]->{key} : 0;
 
+                my $candidateUrl = eval { $entry->{track}->url } || '';
+                my @similarityBoosts;
+                for my $report (@similarityReports) {
+                    my $factors = Plugins::BlissMixerLab::GenericSimilarityPresentation::factors($report, $candidateUrl);
+                    push @similarityBoosts, [$report->{source} . ' artist', $factors->{artist_weight}],
+                        [$report->{source} . ' track', $factors->{track_weight}];
+                }
                 my @boosts = sort { $b->[1] <=> $a->[1] } (
                     ['playcount', $playCountWeight],
                     ['Last.fm artist', $artistWeight],
@@ -3146,7 +3164,9 @@ sub _selectWeightedCandidates {
                     ['ListenBrainz track', $entry->{listenbrainz_track_weight} || 1],
                     ['last-played', $lastPlayedWeight],
                     ['library-age', $libraryAgeWeight],
+                    @similarityBoosts,
                     (map { my $id = $_->{provider_id} || 'guidance'; $id =~ s/[^A-Za-z0-9._-]/_/g; [$id, $_->{weight}] }
+                        grep { !$_->{similarity_report} }
                         @{ref($entry->{generic_guidance}) eq 'ARRAY' ? $entry->{generic_guidance} : []}),
                 );
                 my $dominantBoost = $boosts[0]->[1] > 1.000001
@@ -3163,12 +3183,17 @@ sub _selectWeightedCandidates {
 
                 my $providerFactors = '';
                 my $listenbrainzActive = $listenbrainzProfile && $listenbrainzProfile->{artist};
-                if (!$listenbrainzActive || $trackGuidance || $artistInfluence || $lastfmTarget) {
+                if ((!$listenbrainzActive && !@similarityReports) || $trackGuidance || $artistInfluence || $lastfmTarget) {
                     $providerFactors .= sprintf(', Last.fm-track=%.3f, Last.fm-artist=%.3f', $trackWeight, $artistWeight);
                 }
                 if ($listenbrainzActive) {
                     $providerFactors .= sprintf(', ListenBrainz-track=%.3f, ListenBrainz-artist=%.3f',
                         $entry->{listenbrainz_track_weight} || 1, $entry->{listenbrainz_artist_weight} || 1);
+                }
+                for my $report (@similarityReports) {
+                    my $factors = Plugins::BlissMixerLab::GenericSimilarityPresentation::factors($report, $candidateUrl);
+                    $providerFactors .= sprintf(', %s-track=%.3f, %s-artist=%.3f',
+                        $report->{source}, $factors->{track_weight}, $report->{source}, $factors->{artist_weight});
                 }
                 $log->debug(sprintf(
                     '    Diagnostics: similarity=%.3f, playcount=%.3f%s, last-played=%.3f (signal=%s), library-age=%.3f (signal=%s) => %s=%.3f',
@@ -3194,7 +3219,7 @@ sub _selectWeightedCandidates {
                             $dominantBoost, $artistMode, $otherFactors, $artistWeight,
                             $totalWeight, $key, $cutoff,
                         ));
-                    } elsif ($listenbrainzActive) {
+                    } elsif ($listenbrainzActive || @similarityReports) {
                         $log->debug(sprintf(
                             '    Selection: dominant boost=%s; final score=%.3f; key=%.6f >= cutoff=%.6f',
                             $dominantBoost, $totalWeight, $key, $cutoff,
@@ -3283,7 +3308,11 @@ sub _selectionEvidenceTier {
     my $lastfm = $entry->{endorsed}
         ? ($hasTrackMatch ? 'last.fm (a+t)' : 'last.fm (a)')
         : ($hasTrackMatch ? 'last.fm (t)' : '');
-    return join(' + ', grep { length $_ } ($lastfm, $listenbrainz)) || 'bliss-only';
+    my $url = eval { $entry->{track}->url } || '';
+    my @generic = map { Plugins::BlissMixerLab::GenericSimilarityPresentation::tier($_->{similarity_report}, $url) }
+        grep { ref($_) eq 'HASH' && $_->{similarity_report} }
+        @{ref($entry->{generic_guidance}) eq 'ARRAY' ? $entry->{generic_guidance} : []};
+    return join(' + ', grep { length $_ } ($lastfm, $listenbrainz, @generic)) || 'bliss-only';
 }
 
 sub _lastfmTrackWeight {

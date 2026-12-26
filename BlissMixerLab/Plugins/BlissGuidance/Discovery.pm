@@ -300,6 +300,24 @@ sub _validate_descriptor {
     if (exists $descriptor->{presentation}) {
         my $presentation = $descriptor->{presentation};
         return 'presentation must be an object' unless ref($presentation) eq 'HASH';
+        if (exists $presentation->{similarity_logging}) {
+            my $logging = $presentation->{similarity_logging};
+            return 'similarity presentation must be an object' unless ref($logging) eq 'HASH';
+            for my $field (qw(source_label compact_label)) {
+                my $label = $logging->{$field};
+                return 'similarity presentation label is invalid'
+                    unless defined($label) && !ref($label) && length($label) && length($label) <= 80
+                        && $label !~ /[\x00-\x1f\x7f]/;
+            }
+            return 'similarity presentation channel roles must be an object'
+                unless ref($logging->{channel_roles}) eq 'HASH';
+            for my $channel (keys %{$logging->{channel_roles}}) {
+                return 'similarity presentation channel is not declared' unless $native_channels{$channel};
+                my $role = $logging->{channel_roles}{$channel};
+                return 'similarity presentation channel role is invalid'
+                    unless defined($role) && !ref($role) && $role =~ /\A[a-z][a-z0-9_]{0,63}\z/;
+            }
+        }
         for my $kind (qw(channel_labels explanations)) {
             next unless exists $presentation->{$kind};
             return "presentation $kind must be an object" unless ref($presentation->{$kind}) eq 'HASH';

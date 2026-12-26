@@ -51,4 +51,7 @@ is_deeply(Plugins::BlissMixerLab::GenericSimilarityPresentation::summary($neutra
 ok(!Plugins::BlissMixerLab::GenericSimilarityPresentation::profile(
     {%$metadata, source_label=>"Injected\nline"}, $policies, $selection),
     'untrusted control characters in a source label disable specialized presentation');
+my $bounded_sum = [{channel=>'related_performer', policy=>'bounded_influence', weight=>0.8}];
+ok(!Plugins::BlissMixerLab::GenericSimilarityPresentation::profile($metadata, $bounded_sum, $selection),
+    'a jointly clamped policy falls back to generic reporting rather than inventing per-channel factors');
 done_testing;
