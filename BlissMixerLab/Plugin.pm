@@ -587,7 +587,7 @@ sub _stopMixer {
 }
 
 sub _guidanceProcessEnvironment {
-    my $context = _lastfmGuidanceContext();
+    my $context = _legacyLastFmForGeneric(_lastfmGuidanceContext(), _genericGuidanceContexts());
     return {} unless $context->{enabled} && $context->{source} eq 'api_key';
     my $environment = eval {
         Plugins::BlissGuidance::Discovery::process_environment(
@@ -1720,8 +1720,10 @@ sub _dstmMix {
             }
 
             my $dstm_tracks = $prefs->get('dstm_tracks') || DEF_NUM_DSTM_TRACKS;
-            my $lastfmContext = _lastfmGuidanceContext();
+            my $lastfmLogContext = _lastfmGuidanceContext();
             my $genericContexts = _genericGuidanceContexts();
+            my $lastfmContext = _legacyLastFmForGeneric($lastfmLogContext, $genericContexts);
+            my $genericLastFm = $lastfmLogContext->{enabled} && !$lastfmContext->{enabled};
             my ($targetConflict, $genericTargetConflict);
             ($lastfmContext, undef, $targetConflict, $genericContexts, $genericTargetConflict) =
                 _resolveTargetShareConflict($lastfmContext, {}, $genericContexts);
@@ -1730,6 +1732,9 @@ sub _dstmMix {
                     ? 'Multiple target-share guidance policies are active; their target-share adjustments are disabled for this mix. Select target share for only one provider.'
                     : 'Multiple target-share guidance policies are active; their artist adjustments are disabled for this mix. Select target share for only one provider.');
             }
+            $lastfmLogContext = $genericLastFm ? {%$lastfmLogContext} : $lastfmContext;
+            $lastfmLogContext->{artist_level} = 0
+                if $genericLastFm && $targetConflict && $lastfmLogContext->{artist_strategy} eq 'target_share';
             my $hasActiveGenericGuidance = _hasActiveGenericGuidance($genericContexts);
             my $lastfmAvailable = $lastfmContext->{enabled} ? 1 : 0;
             my $lastfmProbability = $lastfmContext->{artist_strategy} eq 'target_share'
@@ -1781,10 +1786,10 @@ sub _dstmMix {
                 'Candidate generation: strategy=%s, seeds=%d, requested=%d, selecting=%d, pool multiplier=%d, shuffle=%d, Last.fm artist mode=%s, artist probability=%d%%, artist influence=%d%%, play-count influence=%+d, Last.fm track influence=%d%%, last-played influence=%+d (horizon=%dd), library-age influence=%+d (horizon=%dd)',
                 $strategy, scalar(@seedsToUse), $requestCount, $dstm_tracks,
                 $poolMultiplier, $shuffle,
-                $lastfmArtistStrategy,
-                $lastfmArtistStrategy eq 'target_share' ? $lastfmProbability : 0,
-                $lastfmArtistStrategy eq 'bounded_influence' ? $lastfmArtistInfluence : 0,
-                $playCountInfluence, $lastfmTrackGuidance,
+                $lastfmLogContext->{artist_strategy},
+                $lastfmLogContext->{artist_strategy} eq 'target_share' ? $lastfmLogContext->{artist_level} : 0,
+                $lastfmLogContext->{artist_strategy} eq 'bounded_influence' ? $lastfmLogContext->{artist_level} : 0,
+                $playCountInfluence, $lastfmLogContext->{track_guidance},
                 $lastPlayedInfluence, $lastPlayedHorizonDays,
                 $libraryAgeInfluence, $libraryAgeHorizonDays,
             ));
@@ -2752,6 +2757,14 @@ sub _lastfmGuidanceContext {
     };
 }
 
+sub _legacyLastFmForGeneric {
+    my ($legacy, $contexts) = @_;
+    return $legacy unless ref($legacy) eq 'HASH' && $legacy->{enabled} && ref($contexts) eq 'ARRAY';
+    return $legacy unless grep { ref($_) eq 'HASH' && ref($_->{provider}) eq 'HASH'
+        && ($_->{provider}{provider_id} || '') eq 'lastfm' } @$contexts;
+    return {%$legacy, enabled=>0, track_guidance=>0, artist_strategy=>'disabled', artist_level=>0};
+}
+
 sub _listenbrainzGuidanceContext {
     my $neutral = { enabled => 0, track_guidance => 0, artist_strategy => 'disabled', artist_level => 0 };
     my $state = $labprefs->get('guidance_provider_state');
@@ -2790,7 +2803,7 @@ sub _genericGuidanceContexts {
         my $id = $provider->{provider_id} || next;
         # These existing paths retain their established scoring and logging
         # until they too are migrated to policy-driven selection.
-        next if $id eq 'lastfm' || $id eq 'library-signals';
+        next if $id eq 'library-signals';
         next unless $provider->{available} && ref($provider->{descriptor}) eq 'HASH';
         my $descriptor = $provider->{descriptor};
         next unless ref($descriptor->{native_spi}) eq 'HASH'
