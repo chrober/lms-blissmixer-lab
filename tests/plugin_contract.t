@@ -1894,8 +1894,9 @@ SKIP: {
             $private_environment = $environment;
             my $wire = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $source);
             $serialized_request = JSON::PP::encode_json($wire);
-            my $worker = Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$cache_dir,
-                program=>$mixer, request=>$wire, environment=>$environment);
+            my $worker = eval { Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$cache_dir,
+                program=>$mixer, request=>$wire, environment=>$environment) };
+            unless ($worker) { diag('direct worker start failed: ' . ($@ || 'unknown')); return $done->({valid=>0}) }
             my $limit = Time::HiRes::time() + 15;
             my $result;
             while (Time::HiRes::time() < $limit) {
@@ -1903,6 +1904,7 @@ SKIP: {
                 last unless ($result->{state} || '') eq 'running';
                 Time::HiRes::sleep(0.05);
             }
+            diag('direct worker result: ' . JSON::PP::encode_json($result)) if !$result || !ref($result->{response}) || !$result->{response}{valid};
             $done->($result && ref($result->{response}) eq 'HASH' ? $result->{response} : {valid=>0});
         };
         my $direct_profiles;
