@@ -1423,6 +1423,32 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
 }
 {
     no warnings 'redefine';
+    my (@timers, $finish, $released, $results);
+    local *Slim::Utils::Timers::setTimer = sub { push @timers, $_[2] };
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {PRIVATE_PROVIDER_KEY=>'secret'} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    my $resource = {kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot',generation=>'digest'}};
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        $_[2]{register_resource_lease_v1}->({durable=>1, guard=>{}, resources=>[$resource], artifacts=>[], release=>sub { $released++ }});
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], artifacts=>[], resources_v3=>[$resource]};
+    };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughOneShotAsync = sub { $finish = $_[5] };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}},
+        policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.8}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { push @$results, shift });
+    ok($finish, 'isolated snapshot reader starts with a registered lease');
+    $timers[0]->();
+    is_deeply($results, [[]], 'deadline returns neutral selection once');
+    is($released || 0, 0, 'deadline alone never releases the snapshot');
+    $finish->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'reaped', valid=>1, signals=>[]});
+    is($released, 1, 'late reader reap proof releases the snapshot');
+    is(scalar(@$results), 1, 'late response does not trigger a second selection');
+}
+{
+    no warnings 'redefine';
     my $built = 0;
     local *Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context = sub { $built++; die 'unexpected' };
     my $result;
