@@ -68,12 +68,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: chrober/bliss-guidance-lastfm
-          ref: 35cdade23ef9820d6cee6563967d6563484ffea4
+          ref: c4f15b328e59c60efab7a700e4ca0c1b6ca509cd
           path: integration/native-lastfm
       - uses: actions/checkout@v7
         with:
           repository: chrober/lms-guidance-lastfm
-          ref: b8753d04daecddf7634375ac07e393b496682d84
+          ref: 700f95f75d9a7de0146bfef12242efff038bd5bb
           path: integration/lyrion-lastfm
       - uses: dtolnay/rust-toolchain@1.97.1
       - name: Install host test dependencies

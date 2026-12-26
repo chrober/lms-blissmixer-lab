@@ -1770,7 +1770,7 @@ SKIP: {
     my $endpoint = $ENV{BLISS_LAB_V3_FIXTURE_URL};
     my $binary = $ENV{BLISS_LAB_V3_LASTFM};
     my $provider_root = $ENV{BLISS_LAB_V3_LASTFM_LYRION};
-    skip 'set the real mixer URL, native Last.fm binary and Lyrion provider checkout', 4
+    skip 'set the real mixer URL, native Last.fm binary and Lyrion provider checkout', 5
         unless $endpoint && $binary && $provider_root;
     require HTTP::Tiny;
     require "$provider_root/LastFmGuidance/Provider.pm";
@@ -1833,6 +1833,7 @@ SKIP: {
         $done->($result || {valid=>0});
     };
     my $profiles;
+    my @lastfm_candidates = (@lastfm_track_candidates, TestTrack->new('seed-match',0,'Seed','Other'));
     Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{provider=>$provider,
         resolved=>{valid=>1, enabled=>1, effective=>{source=>'lastmix', lastfm_artist_mode=>'bounded_influence',
             lastfm_artist_level=>80, lastfm_track_influence=>75}},
@@ -1840,7 +1841,7 @@ SKIP: {
             {channel=>'lastfm_track', policy=>'bounded_influence', weight=>0.75}],
         scoring_options=>{lastfm_artist=>{signal_interpretation=>'positive_presence', confidence_handling=>'ignore', combination=>'independent'},
             lastfm_track=>{signal_interpretation=>'positive_score', confidence_handling=>'ignore', combination=>'independent'}},
-    }], [TestTrack->new('seed-track',0,'Seed','Seed')], \@lastfm_track_candidates,
+    }], [TestTrack->new('seed-track',0,'Seed','Seed')], \@lastfm_candidates,
         {}, sub { 1 }, sub { $profiles = shift });
     ok($profiles && @$profiles && $profiles->[0]{by_candidate}{'track-match'},
         'real LastMix acquisition and native Last.fm run through the generic path')
@@ -1849,6 +1850,8 @@ SKIP: {
     my $report = $profiles && @$profiles ? $profiles->[0]{similarity_report} : undef;
     is(Plugins::BlissMixerLab::GenericSimilarityPresentation::tier($report, 'track-match'), 'last.fm (a+t)',
         'real LastMix artist and recording matches retain their compact tier');
+    is(Plugins::BlissMixerLab::GenericSimilarityPresentation::tier($report, 'seed-match'), 'last.fm (a)',
+        'frozen generic job preserves the legacy seed-artist match');
     ok($existed_during_read, 'provider artifact exists while the real native reader uses it');
     ok($artifact_path && !-e $artifact_path, 'provider artifact is released after native reader reap proof');
 }
