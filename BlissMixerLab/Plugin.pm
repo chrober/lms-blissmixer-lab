@@ -2613,12 +2613,22 @@ sub _resolveTargetShareConflict {
     $generic = [] unless ref($generic) eq 'ARRAY';
     my $is_legacy_target = sub { $_[0]{enabled} && ($_[0]{artist_strategy} || '') eq 'target_share'
         && ($_[0]{artist_level} || 0) > 0 ? 1 : 0 };
-    my $generic_count = 0;
+    my ($generic_count, $generic_non_artist) = (0, 0);
     for my $context (@$generic) {
         next unless ref($context) eq 'HASH' && ($context->{mode} || '') ne 'observe'
             && ref($context->{policies}) eq 'ARRAY';
-        $generic_count += scalar grep { ref($_) eq 'HASH' && ($_->{policy} || '') eq 'target_share'
-            && ($_->{target_percent} || 0) > 0 } @{$context->{policies}};
+        my $provider = $context->{provider};
+        my $descriptor = ref($provider) eq 'HASH' ? $provider->{descriptor} : undef;
+        my $presentation = ref($descriptor) eq 'HASH' ? $descriptor->{presentation} : undef;
+        my $logging = ref($presentation) eq 'HASH' ? $presentation->{similarity_logging} : undef;
+        my $roles = ref($logging) eq 'HASH' && ref($logging->{channel_roles}) eq 'HASH'
+            ? $logging->{channel_roles} : {};
+        for my $policy (@{$context->{policies}}) {
+            next unless ref($policy) eq 'HASH' && ($policy->{policy} || '') eq 'target_share'
+                && ($policy->{target_percent} || 0) > 0;
+            $generic_count++;
+            $generic_non_artist++ unless ($roles->{$policy->{channel} || ''} || '') eq 'artist';
+        }
     }
     my $conflict = $is_legacy_target->($left) + $is_legacy_target->($right) + $generic_count > 1;
     return ($left, $right, 0, $generic, 0) unless $conflict;
@@ -2631,7 +2641,7 @@ sub _resolveTargetShareConflict {
     }
     return ($is_legacy_target->($left) ? {%$left, artist_level=>0} : $left,
         $is_legacy_target->($right) ? {%$right, artist_level=>0} : $right,
-        1, \@filtered, $generic_count ? 1 : 0);
+        1, \@filtered, $generic_non_artist ? 1 : 0);
 }
 
 sub _lastfmGuidanceContext {
