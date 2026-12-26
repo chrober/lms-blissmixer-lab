@@ -1803,6 +1803,23 @@ SKIP: {
     local *Slim::Utils::Timers::setTimer = sub {};
     local *Slim::Utils::Timers::killTimers = sub {};
     local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    my (@warnings, $acquisition_diagnostic, $factory_error);
+    local *TestLog::warn = sub { push @warnings, $_[1] };
+    my $real_acquire = \&Plugins::BlissGuidance::Discovery::acquire_artifacts;
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub {
+        my ($provider, $policy, $context, $done) = @_;
+        $real_acquire->($provider, $policy, $context, sub {
+            my $result = shift;
+            $acquisition_diagnostic = $result->{diagnostic};
+            $done->($result);
+        });
+    };
+    my $real_config = \&Plugins::BlissGuidance::Discovery::native_spi_config;
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        my $result = eval { $real_config->(@_) };
+        if ($@) { $factory_error = $@; die $@ }
+        return $result;
+    };
     my ($existed_during_read, $last_response);
     local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
         my ($port, $config, $request, $effective, $source, $done) = @_;
@@ -1827,7 +1844,8 @@ SKIP: {
         {}, sub { 1 }, sub { $profiles = shift });
     ok($profiles && @$profiles && $profiles->[0]{by_candidate}{'track-match'},
         'real LastMix acquisition and native Last.fm run through the generic path')
-        or diag('native response: ' . ($last_response || 'empty'));
+        or diag('native response: ' . ($last_response || 'empty') . '; acquisition: ' . ($acquisition_diagnostic || '')
+            . '; factory: ' . ($factory_error || '') . '; warnings: ' . join('; ', @warnings));
     my $report = $profiles && @$profiles ? $profiles->[0]{similarity_report} : undef;
     is(Plugins::BlissMixerLab::GenericSimilarityPresentation::tier($report, 'track-match'), 'last.fm (a+t)',
         'real LastMix artist and recording matches retain their compact tier');
