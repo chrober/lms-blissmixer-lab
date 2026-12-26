@@ -34,4 +34,16 @@ ok($result->{response}{valid}, 'native provider received its required private en
 is($result->{response}{reader_lifecycle_v1}, 'reaped', 'native reader was reaped before response');
 is($result->{response}{v3_signals}[0]{candidate_id}, 'track-match', 'real native signal returns');
 unlike(JSON::PP::encode_json($result->{response}), qr/private-value/, 'credential is absent from the returned response');
+my $bad_job = Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$directory, program=>$mixer,
+    request=>$request, environment=>{BLISS_TEST_EXPECT_SECRET=>'1', BLISS_TEST_PRIVATE_VALUE=>'wrong-value'});
+$limit = Time::HiRes::time() + 15;
+while (Time::HiRes::time() < $limit) {
+    $result = $bad_job->poll;
+    last unless ($result->{state} || '') eq 'running';
+    Time::HiRes::sleep(0.05);
+}
+is($result->{state}, 'completed', 'failed provider returns a complete native response');
+ok(!$result->{response}{valid}, 'provider cannot succeed with the wrong private value');
+is($result->{response}{reader_lifecycle_v1}, 'reaped', 'failed provider reader is still reaped');
+unlike(JSON::PP::encode_json($result->{response}), qr/wrong-value/, 'failed request does not reveal the private value');
 done_testing();
