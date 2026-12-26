@@ -271,7 +271,7 @@ sub _validate_descriptor {
         my %scoring_fields = (
             guidance_signal_interpretation => qr/\A(?:signed_score|positive_score|positive_presence)\z/,
             guidance_confidence_handling => qr/\A(?:multiply|ignore)\z/,
-            guidance_combination => qr/\A(?:bounded_sum|independent)\z/,
+            guidance_combination => qr/\A(?:bounded_sum|independent|bounded_family)\z/,
         );
         for my $field (keys %scoring_fields) {
             next unless exists $control->{$field};

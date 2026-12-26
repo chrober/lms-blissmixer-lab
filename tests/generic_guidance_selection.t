@@ -110,4 +110,19 @@ my $invalid_target = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('
     [{channel=>'related', policy=>'target_share', weight=>0.75, target_percent=>75, confidence_handling=>'unknown'}],
     {valid=>1, v3_signals=>[{candidate_id=>'b', channel=>'related', scope=>'global', score=>1, confidence=>1}]});
 ok(!exists($invalid_target->{by_candidate}{b}), 'unknown target confidence handling is neutral');
+my $family_profile = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('independent-provider', ['a'], [
+    {channel=>'track_count', policy=>'bounded_influence', weight=>-0.8, combination=>'bounded_family'},
+    {channel=>'album_count', policy=>'bounded_influence', weight=>-0.6, combination=>'bounded_family'},
+    {channel=>'recent', policy=>'bounded_influence', weight=>-0.4, combination=>'bounded_family'},
+    {channel=>'age', policy=>'bounded_influence', weight=>0.3, combination=>'independent'},
+], {valid=>1, v3_signals=>[
+    {candidate_id=>'a', channel=>'track_count', scope=>'global', score=>-0.5, confidence=>1, observation=>{guidance_family_v1=>'counts', count=>3}},
+    {candidate_id=>'a', channel=>'album_count', scope=>'global', score=>-0.5, confidence=>1, observation=>{guidance_family_v1=>'counts'}},
+    {candidate_id=>'a', channel=>'recent', scope=>'global', score=>-1, confidence=>1, observation=>{guidance_family_v1=>'recency'}},
+    {candidate_id=>'a', channel=>'age', scope=>'global', score=>0.5, confidence=>1},
+]});
+cmp_ok(abs(($family_profile->{by_candidate}{a}{weight} || 0) - 10 ** 1.05), '<', 1e-10,
+    'bounded families normalize within each family and combine independently');
+is($family_profile->{by_candidate}{a}{contributions}[0]{observation}{count}, 3,
+    'provider observations survive into the generic selection trace');
 done_testing();

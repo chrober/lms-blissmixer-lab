@@ -48,7 +48,7 @@ sub profile {
             next unless defined($weight) && defined($interpretation) && !ref($interpretation)
                 && $interpretation =~ /\A(?:signed_score|positive_score|positive_presence)\z/
                 && defined($confidence) && !ref($confidence) && $confidence =~ /\A(?:multiply|ignore)\z/
-                && defined($combination) && !ref($combination) && $combination =~ /\A(?:bounded_sum|independent)\z/;
+                && defined($combination) && !ref($combination) && $combination =~ /\A(?:bounded_sum|independent|bounded_family)\z/;
             $weights{$policy->{channel}} = {weight=>$weight, interpretation=>$interpretation,
                 confidence=>$confidence, combination=>$combination};
         } elsif (($policy->{policy} || '') eq 'target_share') {
@@ -67,6 +67,22 @@ sub profile {
         $profile->{target_conflict} = 1;
         %targets = ();
     }
+    my (%family_weights, %family_seen);
+    for my $signal (@{$result->{v3_signals}}) {
+        next unless ref($signal) eq 'HASH';
+        my ($candidate, $channel) = @$signal{qw(candidate_id channel)};
+        next unless defined($candidate) && !ref($candidate) && $admitted{$candidate}
+            && defined($channel) && !ref($channel) && ref($weights{$channel}) eq 'HASH'
+            && $weights{$channel}{combination} eq 'bounded_family' && ($signal->{scope} || '') eq 'global';
+        my $score = _number($signal->{score});
+        my $confidence = _number($signal->{confidence});
+        next unless defined($score) && defined($confidence) && $confidence >= 0;
+        next if $family_seen{$candidate}{$channel}++;
+        my $family = ref($signal->{observation}) eq 'HASH' ? $signal->{observation}{guidance_family_v1} : undef;
+        next unless defined($family) && !ref($family) && $family =~ /\A[a-z0-9_]{1,64}\z/;
+        $family_weights{$candidate}{$family} += abs($weights{$channel}{weight})
+            if $confidence > 0 || $weights{$channel}{confidence} eq 'ignore';
+    }
     my (%seen, %target_signals);
     for my $signal (@{$result->{v3_signals}}) {
         next unless ref($signal) eq 'HASH';
@@ -84,12 +100,21 @@ sub profile {
             next unless exists $weights{$channel};
         }
         my $scoring = $weights{$channel};
+        my $family;
+        if ($scoring->{combination} eq 'bounded_family') {
+            $family = ref($signal->{observation}) eq 'HASH' ? $signal->{observation}{guidance_family_v1} : undef;
+            next unless defined($family) && !ref($family) && $family =~ /\A[a-z0-9_]{1,64}\z/;
+        }
         my $interpreted = $scoring->{interpretation} eq 'positive_presence' ? ($score > 0 ? 1 : 0)
             : $scoring->{interpretation} eq 'positive_score' ? ($score > 0 ? $score : 0) : $score;
         my $contribution = $interpreted * ($scoring->{confidence} eq 'multiply' ? $confidence : 1)
             * $scoring->{weight};
+        if (defined $family) {
+            my $denominator = $family_weights{$candidate}{$family} || 0;
+            $contribution /= $denominator if $denominator > 1;
+        }
         my $entry = $profile->{by_candidate}{$candidate} ||= {contributions=>[], adjustment=>0};
-        if ($scoring->{combination} eq 'independent') {
+        if ($scoring->{combination} eq 'independent' || $scoring->{combination} eq 'bounded_family') {
             $entry->{independent_adjustment} += $contribution;
         } else {
             $entry->{adjustment} += $contribution;
@@ -100,10 +125,12 @@ sub profile {
             effective_score=>$interpreted, policy_weight=>$scoring->{weight},
             contribution=>$contribution, explanations=>ref($signal->{explanations}) eq 'ARRAY'
                 ? $signal->{explanations} : []};
+        $trace->{observation} = {%{$signal->{observation}}} if ref($signal->{observation}) eq 'HASH';
+        $trace->{family} = $family if defined $family;
         # A bounded sum is clamped as a whole; only independent adjustments
         # have a meaningful per-channel multiplier.
         $trace->{applied_multiplier} = exp(log(10) * $contribution)
-            if $scoring->{combination} eq 'independent';
+            if $scoring->{combination} eq 'independent' || $scoring->{combination} eq 'bounded_family';
         push @{$entry->{contributions}}, $trace;
     }
     for my $entry (values %{$profile->{by_candidate}}) {
