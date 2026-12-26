@@ -1892,7 +1892,8 @@ SKIP: {
         local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughOneShotAsync = sub {
             my ($config, $request, $effective, $source, $environment, $done) = @_;
             $private_environment = $environment;
-            my $wire = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $source);
+            my $wire = eval { Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $source) };
+            unless ($wire) { diag('direct payload creation failed: ' . ($@ || 'unknown')); return $done->({valid=>0}) }
             $serialized_request = eval { JSON::PP::encode_json($wire) };
             diag('direct request encoding failed: ' . $@) if $@;
             my $worker = eval { Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$cache_dir,
