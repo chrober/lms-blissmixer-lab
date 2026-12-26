@@ -125,4 +125,8 @@ cmp_ok(abs(($family_profile->{by_candidate}{a}{weight} || 0) - 10 ** 1.05), '<',
     'bounded families normalize within each family and combine independently');
 is($family_profile->{by_candidate}{a}{contributions}[0]{observation}{count}, 3,
     'provider observations survive into the generic selection trace');
+my $missing_family = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('fixture', ['a'],
+    [{channel=>'count', policy=>'bounded_influence', weight=>0.8, combination=>'bounded_family'}],
+    {valid=>1, v3_signals=>[{candidate_id=>'a', channel=>'count', scope=>'global', score=>1, confidence=>1}]});
+ok(!exists($missing_family->{by_candidate}{a}), 'a family policy without a valid family stays neutral');
 done_testing();

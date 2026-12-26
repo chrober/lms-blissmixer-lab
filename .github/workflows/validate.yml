@@ -73,8 +73,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: chrober/lms-guidance-lastfm
-          ref: 700f95f75d9a7de0146bfef12242efff038bd5bb
+          ref: ceb5ee5752e79eb83ad1846d3e7c171fd4ef3c74
           path: integration/lyrion-lastfm
+      - uses: actions/checkout@v7
+        with:
+          repository: chrober/bliss-guidance-library-signals
+          ref: 8d78f0eb7889b3c562c094003a2d7f70ac9b146f
+          path: integration/native-library-signals
+      - uses: actions/checkout@v7
+        with:
+          repository: chrober/lms-guidance-library-signals
+          ref: 5e560d56e7cf3ff2277d82aecb7060ad2b30868e
+          path: integration/lyrion-library-signals
       - uses: dtolnay/rust-toolchain@1.97.1
       - name: Install host test dependencies
         run: |
@@ -85,12 +95,14 @@ jobs:
           cargo build --locked --manifest-path integration/mixer/Cargo.toml
           cargo build --locked --manifest-path integration/native-listenbrainz/Cargo.toml
           cargo build --locked --manifest-path integration/native-lastfm/Cargo.toml
+          cargo build --locked --manifest-path integration/native-library-signals/Cargo.toml
       - name: Run isolated real-provider integration
         run: |
           set -euo pipefail
           mkdir -p Plugins
           ln -s ../BlissMixerLab Plugins/BlissMixerLab
           python3 tests/fixtures/create_bliss_db.py "$RUNNER_TEMP/bliss-fixture.sqlite"
+          python3 tests/fixtures/create_persist_db.py "$RUNNER_TEMP/persist-fixture.sqlite"
           integration/mixer/target/debug/bliss-mixer --address 127.0.0.1 --port 19357 --db "$RUNNER_TEMP/bliss-fixture.sqlite" >"$RUNNER_TEMP/mixer.log" 2>&1 &
           mixer_pid=$!
           python3 tests/fixtures/fake_lastfm_api.py >"$RUNNER_TEMP/fake-lastfm.log" 2>&1 &
@@ -111,5 +123,8 @@ jobs:
           export BLISS_LAB_V3_LASTFM="$PWD/integration/native-lastfm/target/debug/bliss-guidance-lastfm"
           export BLISS_LAB_V3_LASTFM_LYRION="$PWD/integration/lyrion-lastfm"
           export BLISS_LAB_V3_LASTFM_API_URL=http://127.0.0.1:19358/
+          export BLISS_LAB_V3_LIBRARY_SIGNALS="$PWD/integration/native-library-signals/target/debug/bliss-guidance-library-signals"
+          export BLISS_LAB_V3_LIBRARY_SIGNALS_LYRION="$PWD/integration/lyrion-library-signals"
+          export BLISS_LAB_V3_PERSIST_DB="$RUNNER_TEMP/persist-fixture.sqlite"
           perl tests/plugin_contract.t
           perl tests/guidance_one_shot_native.t

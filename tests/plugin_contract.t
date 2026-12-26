@@ -402,6 +402,73 @@ is(ref $Slim::Plugin::DontStopTheMusic::Plugin::registered[0][1], 'CODE',
         return $self->{data}{$namespace}{$key};
     }
 }
+SKIP: {
+    my $endpoint = $ENV{BLISS_LAB_V3_FIXTURE_URL};
+    my $binary = $ENV{BLISS_LAB_V3_LIBRARY_SIGNALS};
+    my $provider_root = $ENV{BLISS_LAB_V3_LIBRARY_SIGNALS_LYRION};
+    my $persist = $ENV{BLISS_LAB_V3_PERSIST_DB};
+    skip 'set the real mixer, Library Signals provider and synthetic persist database', 5
+        unless $endpoint && $binary && $provider_root && $persist;
+    require HTTP::Tiny;
+    require "$provider_root/LibrarySignals/Provider.pm";
+    my $descriptor = Plugins::LibrarySignals::Provider::guidance_provider_descriptor_v1();
+    my $cache_dir = tempdir(CLEANUP=>1);
+    no warnings 'redefine';
+    local *Plugins::LibrarySignals::Provider::_job_artifact_root = sub { $cache_dir };
+    local *Plugins::LibrarySignals::Provider::guidance_provider_status_v1 = sub {
+        {available=>1, program=>$binary, persist_db=>$persist, alternative_play_count_available=>0};
+    };
+    my $artifact_path;
+    local *TestRealLibrarySignals::guidance_provider_acquire_artifacts_v1 = sub {
+        my ($class, $policy, $context, $done) = @_;
+        Plugins::LibrarySignals::Provider::guidance_provider_acquire_artifacts_v1($policy, $context, sub {
+            my $result = shift;
+            $artifact_path = $result->{artifacts}[0]{path} if @{$result->{artifacts} || []};
+            $done->($result);
+        });
+    };
+    local *TestRealLibrarySignals::guidance_provider_native_spi_config_v1 = sub {
+        shift; Plugins::LibrarySignals::Provider::guidance_provider_native_spi_config_v1(@_);
+    };
+    my $provider = {provider_id=>'library-signals', module=>'TestRealLibrarySignals', available=>1, descriptor=>$descriptor};
+    my @candidates = (TestTrack->new('unmatched',12,'Artist','Unmatched'),
+        TestTrack->new('track-match',1,'Artist','Matched'));
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    my ($native_result, $existed_during_read);
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        my ($port, $config, $request, $effective, $source, $done) = @_;
+        $existed_during_read = -f $artifact_path;
+        my $wire = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $source);
+        my $response = HTTP::Tiny->new(timeout=>15, no_proxy=>['127.0.0.1'])->post($endpoint, {
+            headers=>{'content-type'=>'application/json'}, content=>JSON::XS->new->encode($wire),
+        });
+        $native_result = $response->{success} ? eval { JSON::PP::decode_json($response->{content}) } : undef;
+        $done->($native_result || {valid=>0});
+    };
+    my $profiles;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{provider=>$provider,
+        resolved=>{valid=>1, enabled=>1, effective=>{playcount_influence=>-80,
+            last_played_influence=>-40, library_age_influence=>30}},
+        policies=>[{channel=>'playcount', policy=>'bounded_influence', weight=>-0.8},
+            {channel=>'last_played', policy=>'bounded_influence', weight=>-0.4},
+            {channel=>'library_age', policy=>'bounded_influence', weight=>0.3}],
+        scoring_options=>{playcount=>{combination=>'bounded_family'}, last_played=>{combination=>'bounded_family'},
+            library_age=>{combination=>'independent'}},
+    }], [], \@candidates, {}, sub { 1 }, sub { $profiles = shift });
+    my $entry = $profiles && @$profiles ? $profiles->[0]{by_candidate}{'track-match'} : undef;
+    ok($entry && $entry->{weight} > 1, 'real Library Signals affects generic selection from the frozen cohort');
+    my ($count) = $entry ? grep { $_->{channel} eq 'playcount' } @{$entry->{contributions}} : ();
+    is($count && $count->{observation}{playcount}, 1, 'raw play-count survives generic scoring for diagnostics');
+    my ($native_candidate) = $native_result && ref($native_result->{selection_trace}{candidates}) eq 'ARRAY'
+        ? grep { $_->{candidate_id} eq 'track-match' } @{$native_result->{selection_trace}{candidates}} : ();
+    my $native_sum = 0;
+    if ($native_candidate) { $native_sum += $_->{contribution} for @{$native_candidate->{guidance} || []} }
+    cmp_ok(abs(($entry->{weight} || 0) - 10 ** $native_sum), '<', 1e-8,
+        'generic family weighting agrees with the native selection trace');
+    ok($existed_during_read, 'identity artifact remains available during the native read');
+    ok($artifact_path && !-e $artifact_path, 'identity artifact is released after native reader completion');
+}
 {
     no warnings qw(redefine once);
     my $library = 'christmas';
