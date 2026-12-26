@@ -93,13 +93,16 @@ jobs:
           python3 tests/fixtures/create_bliss_db.py "$RUNNER_TEMP/bliss-fixture.sqlite"
           integration/mixer/target/debug/bliss-mixer --address 127.0.0.1 --port 19357 --db "$RUNNER_TEMP/bliss-fixture.sqlite" >"$RUNNER_TEMP/mixer.log" 2>&1 &
           mixer_pid=$!
-          trap 'kill "$mixer_pid" 2>/dev/null || true' EXIT
+          python3 tests/fixtures/fake_lastfm_api.py >"$RUNNER_TEMP/fake-lastfm.log" 2>&1 &
+          fake_pid=$!
+          trap 'kill "$mixer_pid" "$fake_pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:19357/api/ready >/dev/null; then break; fi
             if ! kill -0 "$mixer_pid" 2>/dev/null; then cat "$RUNNER_TEMP/mixer.log"; exit 1; fi
             sleep 1
           done
           curl -fsS http://127.0.0.1:19357/api/ready >/dev/null
+          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:19358/ready >/dev/null
           export BLISS_LAB_V3_FIXTURE_URL=http://127.0.0.1:19357/api/guidance/score
           export BLISS_LAB_V3_PYTHON="$(command -v python3)"
           export BLISS_LAB_V3_MIXER="$PWD/integration/mixer/target/debug/bliss-mixer"
@@ -107,5 +110,6 @@ jobs:
           export BLISS_LAB_V3_LISTENBRAINZ_LYRION="$PWD/integration/lyrion-listenbrainz"
           export BLISS_LAB_V3_LASTFM="$PWD/integration/native-lastfm/target/debug/bliss-guidance-lastfm"
           export BLISS_LAB_V3_LASTFM_LYRION="$PWD/integration/lyrion-lastfm"
+          export BLISS_LAB_V3_LASTFM_API_URL=http://127.0.0.1:19358/
           perl tests/plugin_contract.t
           perl tests/guidance_one_shot_native.t

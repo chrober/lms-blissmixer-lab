@@ -1823,10 +1823,12 @@ SKIP: {
     local *TestRealLastFmProvider::guidance_provider_native_spi_config_v1 = sub {
         shift; Plugins::LastFmGuidance::Provider::guidance_provider_native_spi_config_v1(@_);
     };
+    local *TestRealLastFmProvider::guidance_provider_process_environment_v1 = sub {
+        shift; Plugins::LastFmGuidance::Provider::guidance_provider_process_environment_v1(@_);
+    };
     my $provider = {provider_id=>'lastfm', module=>'TestRealLastFmProvider', available=>1, descriptor=>$descriptor};
     local *Slim::Utils::Timers::setTimer = sub {};
     local *Slim::Utils::Timers::killTimers = sub {};
-    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
     my (@warnings, $acquisition_diagnostic, $factory_error);
     local *TestLog::warn = sub { push @warnings, $_[1] };
     my $real_acquire = \&Plugins::BlissGuidance::Discovery::acquire_artifacts;
@@ -1878,6 +1880,50 @@ SKIP: {
         'frozen generic job preserves the legacy seed-artist match');
     ok($existed_during_read, 'provider artifact exists while the real native reader uses it');
     ok($artifact_path && !-e $artifact_path, 'provider artifact is released after native reader reap proof');
+    SKIP: {
+        my $api = $ENV{BLISS_LAB_V3_LASTFM_API_URL};
+        my $mixer = $ENV{BLISS_LAB_V3_MIXER};
+        skip 'set the local Last.fm fixture endpoint and one-shot mixer', 4 unless $api && $mixer;
+        local $TestPrefs::values{'plugin.guidancelastfm'}{source} = 'api_key';
+        local $TestPrefs::values{'plugin.guidancelastfm'}{api_key_source} = 'provider';
+        local $TestPrefs::values{'plugin.guidancelastfm'}{api_key} = 'fixture-key';
+        local @INC = (@INC, "$FindBin::Bin/../BlissMixerLab/SharedInventory/lib");
+        my ($private_environment, $serialized_request);
+        local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughOneShotAsync = sub {
+            my ($config, $request, $effective, $source, $environment, $done) = @_;
+            $private_environment = $environment;
+            my $wire = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $source);
+            $serialized_request = JSON::PP::encode_json($wire);
+            my $worker = Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$cache_dir,
+                program=>$mixer, request=>$wire, environment=>$environment);
+            my $limit = Time::HiRes::time() + 15;
+            my $result;
+            while (Time::HiRes::time() < $limit) {
+                $result = $worker->poll;
+                last unless ($result->{state} || '') eq 'running';
+                Time::HiRes::sleep(0.05);
+            }
+            $done->($result && ref($result->{response}) eq 'HASH' ? $result->{response} : {valid=>0});
+        };
+        my $direct_profiles;
+        Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{provider=>$provider,
+            resolved=>{valid=>1, enabled=>1, effective=>{source=>'api_key', lastfm_artist_mode=>'bounded_influence',
+                lastfm_artist_level=>80, lastfm_track_influence=>75}},
+            policies=>[{channel=>'lastfm_artist', policy=>'bounded_influence', weight=>0.8},
+                {channel=>'lastfm_track', policy=>'bounded_influence', weight=>0.75}],
+            scoring_options=>{lastfm_artist=>{signal_interpretation=>'positive_presence', confidence_handling=>'ignore', combination=>'independent'},
+                lastfm_track=>{signal_interpretation=>'positive_score', confidence_handling=>'ignore', combination=>'independent'}},
+        }], [TestTrack->new('seed-track',0,'Seed','Seed')], \@lastfm_candidates,
+            {api_endpoint=>$api}, sub { 1 }, sub { $direct_profiles = shift });
+        is($private_environment->{BLISS_GUIDANCE_LASTFM_API_KEY}, 'fixture-key',
+            'direct Last.fm receives its API key in the private worker environment');
+        unlike($serialized_request || '', qr/fixture-key/, 'the API key is absent from the native request');
+        my $direct_report = $direct_profiles && @$direct_profiles ? $direct_profiles->[0]{similarity_report} : undef;
+        is(Plugins::BlissMixerLab::GenericSimilarityPresentation::tier($direct_report, 'track-match'), 'last.fm (a+t)',
+            'real direct Last.fm artist and track acquisition influences the generic profile');
+        is(Plugins::BlissMixerLab::GenericSimilarityPresentation::tier($direct_report, 'seed-match'), 'last.fm (a)',
+            'real direct Last.fm retains seed-artist continuity');
+    }
 }
 {
     local $TestLog::DEBUG_ENABLED = 1;
