@@ -65,6 +65,16 @@ jobs:
           repository: chrober/lms-guidance-listenbrainz
           ref: f4d850073495a2ca1ec75e151fd2a2e6b46c8604
           path: integration/lyrion-listenbrainz
+      - uses: actions/checkout@v7
+        with:
+          repository: chrober/bliss-guidance-lastfm
+          ref: 35cdade23ef9820d6cee6563967d6563484ffea4
+          path: integration/native-lastfm
+      - uses: actions/checkout@v7
+        with:
+          repository: chrober/lms-guidance-lastfm
+          ref: b8753d04daecddf7634375ac07e393b496682d84
+          path: integration/lyrion-lastfm
       - uses: dtolnay/rust-toolchain@1.97.1
       - name: Install host test dependencies
         run: |
@@ -74,6 +84,7 @@ jobs:
         run: |
           cargo build --locked --manifest-path integration/mixer/Cargo.toml
           cargo build --locked --manifest-path integration/native-listenbrainz/Cargo.toml
+          cargo build --locked --manifest-path integration/native-lastfm/Cargo.toml
       - name: Run isolated real-provider integration
         run: |
           set -euo pipefail
@@ -94,5 +105,7 @@ jobs:
           export BLISS_LAB_V3_MIXER="$PWD/integration/mixer/target/debug/bliss-mixer"
           export BLISS_LAB_V3_LISTENBRAINZ="$PWD/integration/native-listenbrainz/target/debug/bliss-guidance-listenbrainz"
           export BLISS_LAB_V3_LISTENBRAINZ_LYRION="$PWD/integration/lyrion-listenbrainz"
+          export BLISS_LAB_V3_LASTFM="$PWD/integration/native-lastfm/target/debug/bliss-guidance-lastfm"
+          export BLISS_LAB_V3_LASTFM_LYRION="$PWD/integration/lyrion-lastfm"
           perl tests/plugin_contract.t
           perl tests/guidance_one_shot_native.t

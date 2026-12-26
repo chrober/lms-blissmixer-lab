@@ -1766,6 +1766,74 @@ SKIP: {
         'static weights', undef, 0, 0, undef, $profiles), ['track-match'],
         'real native guidance affects only the host-admitted candidates');
 }
+SKIP: {
+    my $endpoint = $ENV{BLISS_LAB_V3_FIXTURE_URL};
+    my $binary = $ENV{BLISS_LAB_V3_LASTFM};
+    my $provider_root = $ENV{BLISS_LAB_V3_LASTFM_LYRION};
+    skip 'set the real mixer URL, native Last.fm binary and Lyrion provider checkout', 4
+        unless $endpoint && $binary && $provider_root;
+    require HTTP::Tiny;
+    require "$provider_root/LastFmGuidance/Provider.pm";
+    my $descriptor = Plugins::LastFmGuidance::Provider::guidance_provider_descriptor_v1();
+    my $cache_dir = tempdir(CLEANUP=>1);
+    local $TestPrefs::values{'server'}{cachedir} = $cache_dir;
+    local $TestPrefs::values{'plugin.guidancelastfm'}{source} = 'lastmix';
+    no warnings 'redefine';
+    local *Plugins::LastFmGuidance::Provider::_lastmix_available = sub { 1 };
+    local *Plugins::LastFmGuidance::Provider::_lastmix_api_error = sub { '' };
+    local *Plugins::LastFmGuidance::Provider::_provider_status_for_source = sub { {available=>1, program=>$binary} };
+    local *Plugins::LastMix::LFM::getSimilarTracks = sub {
+        $_[1]->({similartracks=>{track=>[{name=>'Matched', artist=>{name=>'Artist'}, match=>0.5}]}});
+    };
+    local *Plugins::LastMix::LFM::getSimilarArtists = sub {
+        $_[1]->({similarartists=>{artist=>[{name=>'Artist', match=>0.8}]}});
+    };
+    my $artifact_path;
+    local *TestRealLastFmProvider::guidance_provider_acquire_artifacts_v1 = sub {
+        my ($class, $policy, $context, $done) = @_;
+        Plugins::LastFmGuidance::Provider::guidance_provider_acquire_artifacts_v1($policy, $context, sub {
+            my $result = shift; $artifact_path = $result->{artifacts}[0]{path} if @{$result->{artifacts} || []};
+            $done->($result);
+        });
+    };
+    local *TestRealLastFmProvider::guidance_provider_native_spi_config_v1 = sub {
+        shift; Plugins::LastFmGuidance::Provider::guidance_provider_native_spi_config_v1(@_);
+    };
+    my $provider = {provider_id=>'lastfm', module=>'TestRealLastFmProvider', available=>1, descriptor=>$descriptor};
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    my ($existed_during_read, $last_response);
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        my ($port, $config, $request, $effective, $source, $done) = @_;
+        $existed_during_read = -f $artifact_path;
+        my $wire = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload($config, $request, $effective, $source);
+        my $response = HTTP::Tiny->new(timeout=>15, no_proxy=>['127.0.0.1'])->post($endpoint, {
+            headers=>{'content-type'=>'application/json'}, content=>JSON::XS->new->encode($wire),
+        });
+        $last_response = $response->{content};
+        my $result = $response->{success} ? eval { JSON::PP::decode_json($response->{content}) } : undef;
+        $done->($result || {valid=>0});
+    };
+    my $profiles;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{provider=>$provider,
+        resolved=>{valid=>1, enabled=>1, effective=>{source=>'lastmix', lastfm_artist_mode=>'bounded_influence',
+            lastfm_artist_level=>80, lastfm_track_influence=>75}},
+        policies=>[{channel=>'lastfm_artist', policy=>'bounded_influence', weight=>0.8},
+            {channel=>'lastfm_track', policy=>'bounded_influence', weight=>0.75}],
+        scoring_options=>{lastfm_artist=>{signal_interpretation=>'positive_presence', confidence_handling=>'ignore', combination=>'independent'},
+            lastfm_track=>{signal_interpretation=>'positive_score', confidence_handling=>'ignore', combination=>'independent'}},
+    }], [TestTrack->new('seed-track',0,'Seed','Seed')], \@lastfm_track_candidates,
+        {}, sub { 1 }, sub { $profiles = shift });
+    ok($profiles && @$profiles && $profiles->[0]{by_candidate}{'track-match'},
+        'real LastMix acquisition and native Last.fm run through the generic path')
+        or diag('native response: ' . ($last_response || 'empty'));
+    my $report = $profiles && @$profiles ? $profiles->[0]{similarity_report} : undef;
+    is(Plugins::BlissMixerLab::GenericSimilarityPresentation::tier($report, 'track-match'), 'last.fm (a+t)',
+        'real LastMix artist and recording matches retain their compact tier');
+    ok($existed_during_read, 'provider artifact exists while the real native reader uses it');
+    ok($artifact_path && !-e $artifact_path, 'provider artifact is released after native reader reap proof');
+}
 {
     local $TestLog::DEBUG_ENABLED = 1;
     local @TestLog::DEBUG_LINES;
