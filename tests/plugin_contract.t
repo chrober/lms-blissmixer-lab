@@ -1091,6 +1091,26 @@ $Plugins::LastFmGuidance::Plugin::source = 'lastmix';
 $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state}{providers}{lastfm}{enabled} = 0;
 {
     no warnings 'redefine';
+    local *Plugins::BlissGuidance::Discovery::discover = sub { return {providers=>[{
+        provider_id=>'listenbrainz', available=>1, descriptor=>{native_spi=>{spi_version=>3}, controls=>[
+            {key=>'artist_level', guidance_channel=>'performer', guidance_policy=>'bounded_influence',
+                guidance_signal_interpretation=>'positive_presence', guidance_confidence_handling=>'ignore',
+                guidance_combination=>'independent'},
+        ]},
+    }]} };
+    local *Plugins::BlissGuidance::Policy::resolve = sub {
+        return {valid=>1, enabled=>1, effective=>{artist_level=>80}};
+    };
+    local $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state} = {
+        schema_version=>1, providers=>{listenbrainz=>{enabled=>1}}};
+    my $contexts = Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts();
+    is(scalar @$contexts, 1, 'ListenBrainz enters the same generic provider path as an unfamiliar provider');
+    is_deeply(@$contexts ? $contexts->[0]{policies} : undef,
+        [{channel=>'performer', policy=>'bounded_influence', weight=>0.8}],
+        'ListenBrainz generic policy is derived from declared controls');
+}
+{
+    no warnings 'redefine';
     local *Plugins::BlissGuidance::Discovery::discover = sub { return {providers=>[
         {provider_id=>'third-party', available=>1, descriptor=>{native_spi=>{spi_version=>3}, controls=>[
             {key=>'rating_strength', guidance_channel=>'personal_rating', guidance_policy=>'bounded_influence',
