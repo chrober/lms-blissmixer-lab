@@ -1481,7 +1481,7 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
         my $lease = $_[2]{provider_artifact_lease_v1};
         $received_lease = $lease;
         $_[2]{register_resource_lease_v1}->({%$lease, resources=>[], artifacts=>$artifacts});
-        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], resources_v3=>[], artifacts=>$artifacts};
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], artifacts=>$artifacts};
     };
     local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
         is($released || 0, 0, 'provider-owned artifact remains available while the native reader runs');

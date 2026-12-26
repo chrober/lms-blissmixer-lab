@@ -2278,7 +2278,8 @@ sub _runGenericGuidance {
                                         @{ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : []}) {
                                     my $token = 'lab-' . ++$resourceLeaseSerial;
                                     unless ($resourceLeases->hold($token, $registered_lease,
-                                            $config->{resources_v3}, $config->{artifacts})) {
+                                            ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : [],
+                                            $config->{artifacts})) {
                                         $log->warn("Guidance provider $id unavailable: a durable resource lease is required");
                                         die 'a durable resource lease is required';
                                     }
