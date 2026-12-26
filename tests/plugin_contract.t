@@ -1449,6 +1449,54 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
 }
 {
     no warnings 'redefine';
+    my (@timers, $acquired, $released, $result, $started);
+    local *Slim::Utils::Timers::setTimer = sub { push @timers, $_[2] };
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $acquired=$_[3] };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub { $started++; die 'must not start after timeout' };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}},
+        policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.8}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result=shift });
+    $timers[0]->();
+    $acquired->({available=>1, artifacts=>[{kind=>'fixture',path=>'/private/artifact'}],
+        artifact_lease_v1=>{durable=>1, guard=>{}, release=>sub { $released++ }}});
+    is($started || 0, 0, 'late acquisition never starts a native reader');
+    is($released || 0, 1, 'late acquisition releases its unconsumed private artifact');
+}
+{
+    no warnings 'redefine';
+    my ($released, $result, $received_lease);
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    my $artifacts = [{kind=>'fixture',path=>'/private/artifact'}];
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub {
+        $_[3]->({available=>1, artifacts=>$artifacts,
+            artifact_lease_v1=>{durable=>1, guard=>{}, release=>sub { $released++ }}});
+    };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        my $lease = $_[2]{provider_artifact_lease_v1};
+        $received_lease = $lease;
+        $_[2]{register_resource_lease_v1}->({%$lease, resources=>[], artifacts=>$artifacts});
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], resources_v3=>[], artifacts=>$artifacts};
+    };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        is($released || 0, 0, 'provider-owned artifact remains available while the native reader runs');
+        $_[5]->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'reaped', valid=>1, signals=>[]});
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}},
+        policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.8}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result=shift });
+    ok($received_lease, 'native factory receives the provider-owned artifact lease');
+    is($released || 0, 1, 'provider-owned artifact is released only after reader reap proof');
+}
+{
+    no warnings 'redefine';
     my $built = 0;
     local *Plugins::BlissMixerLab::GuidanceProviderAdapter::build_job_context = sub { $built++; die 'unexpected' };
     my $result;
