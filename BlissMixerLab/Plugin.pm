@@ -588,7 +588,8 @@ sub _stopMixer {
 
 sub _guidanceProcessEnvironment {
     my $context = _legacyLastFmForGeneric(_lastfmGuidanceContext(), _genericGuidanceContexts());
-    return {} unless $context->{enabled} && $context->{source} eq 'api_key';
+    return {} unless $context->{enabled} && $context->{source} eq 'api_key'
+        && ($context->{track_guidance} || $context->{artist_level});
     my $environment = eval {
         Plugins::BlissGuidance::Discovery::process_environment(
             $context->{provider}, $context->{resolved}{effective}, {},
@@ -1733,6 +1734,16 @@ sub _dstmMix {
                     : 'Multiple target-share guidance policies are active; their artist adjustments are disabled for this mix. Select target share for only one provider.');
             }
             $lastfmLogContext = $genericLastFm ? {%$lastfmLogContext} : $lastfmContext;
+            if ($genericLastFm) {
+                my ($context) = grep { ref($_) eq 'HASH' && ref($_->{provider}) eq 'HASH'
+                    && ($_->{provider}{provider_id} || '') eq 'lastfm' } @$genericContexts;
+                if (!$context || ($context->{mode} || '') eq 'observe') {
+                    $log->warn('Last.fm guidance has no supported active channel; continuing without its selection adjustment')
+                        if !$context && ($lastfmLogContext->{artist_level} || $lastfmLogContext->{track_guidance});
+                    $lastfmLogContext->{artist_level} = 0;
+                    $lastfmLogContext->{track_guidance} = 0;
+                }
+            }
             $lastfmLogContext->{artist_level} = 0
                 if $genericLastFm && $targetConflict && $lastfmLogContext->{artist_strategy} eq 'target_share';
             my $hasActiveGenericGuidance = _hasActiveGenericGuidance($genericContexts);
@@ -2760,7 +2771,10 @@ sub _lastfmGuidanceContext {
 sub _legacyLastFmForGeneric {
     my ($legacy, $contexts) = @_;
     return $legacy unless ref($legacy) eq 'HASH' && $legacy->{enabled} && ref($contexts) eq 'ARRAY';
-    return $legacy unless grep { ref($_) eq 'HASH' && ref($_->{provider}) eq 'HASH'
+    my $native = ref($legacy->{provider}) eq 'HASH' && ref($legacy->{provider}{descriptor}) eq 'HASH'
+        ? $legacy->{provider}{descriptor}{native_spi} : undef;
+    my $v3 = ref($native) eq 'HASH' && ($native->{spi_version} || 0) == 3;
+    return $legacy unless $v3 || grep { ref($_) eq 'HASH' && ref($_->{provider}) eq 'HASH'
         && ($_->{provider}{provider_id} || '') eq 'lastfm' } @$contexts;
     return {%$legacy, enabled=>0, track_guidance=>0, artist_strategy=>'disabled', artist_level=>0};
 }

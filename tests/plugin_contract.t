@@ -407,7 +407,7 @@ SKIP: {
     my $binary = $ENV{BLISS_LAB_V3_LIBRARY_SIGNALS};
     my $provider_root = $ENV{BLISS_LAB_V3_LIBRARY_SIGNALS_LYRION};
     my $persist = $ENV{BLISS_LAB_V3_PERSIST_DB};
-    skip 'set the real mixer, Library Signals provider and synthetic persist database', 5
+    skip 'set the real mixer, Library Signals provider and synthetic persist database', 7
         unless $endpoint && $binary && $provider_root && $persist;
     require HTTP::Tiny;
     require "$provider_root/LibrarySignals/Provider.pm";
@@ -466,6 +466,12 @@ SKIP: {
     if ($native_candidate) { $native_sum += $_->{contribution} for @{$native_candidate->{guidance} || []} }
     cmp_ok(abs(($entry->{weight} || 0) - 10 ** $native_sum), '<', 1e-8,
         'generic family weighting agrees with the native selection trace');
+    my $legacy = Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_native_result(
+        \@candidates, {playcount_influence=>-80, last_played_influence=>-40, library_age_influence=>30},
+        $native_result, int(time()));
+    cmp_ok(abs(($entry->{weight} || 0) - ($legacy->{by_url}{'track-match'}{combined_weight} || 0)), '<', 1e-8,
+        'generic Library Signals weight matches the existing Lab adapter');
+    is($legacy->{by_url}{'track-match'}{added}, 1790000000, 'legacy presentation retains the original added date');
     ok($existed_during_read, 'identity artifact remains available during the native read');
     ok($artifact_path && !-e $artifact_path, 'identity artifact is released after native reader completion');
 }
@@ -1163,6 +1169,9 @@ $Plugins::LastFmGuidance::Plugin::source = 'lastmix';
     my $legacy = {enabled=>1, source=>'api_key', artist_level=>80, artist_strategy=>'bounded_influence', track_guidance=>25};
     ok(!Plugins::BlissMixerLab::Plugin::_legacyLastFmForGeneric($legacy, $contexts)->{enabled},
         'generic Last.fm is not scored a second time by the legacy path');
+    my $v3_legacy = {%$legacy, provider=>{descriptor=>{native_spi=>{spi_version=>3}}}};
+    ok(!Plugins::BlissMixerLab::Plugin::_legacyLastFmForGeneric($v3_legacy, [])-> {enabled},
+        'v3 Last.fm never falls back to the legacy shared-secret process path when no channel is active');
     local *Plugins::BlissMixerLab::Plugin::_lastfmGuidanceContext = sub { $legacy };
     local *Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts = sub { $contexts };
     is_deeply(Plugins::BlissMixerLab::Plugin::_guidanceProcessEnvironment(), {},
