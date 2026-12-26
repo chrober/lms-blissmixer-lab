@@ -2137,10 +2137,10 @@ sub _scoreGuidanceThroughMixerAsync {
     return $cb->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'not_started',
         valid=>0, signals=>[], diagnostic=>'native mixer port is unavailable'})
         unless defined $port && $port =~ /^\d+$/ && $port > 0;
-    if (ref($config) eq 'HASH' && ref($config->{resources_v3}) eq 'ARRAY'
-            && (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
-                && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ } @{$config->{resources_v3}})
-            && !$resourceLeases->matches($lease_id, $config->{resources_v3}, $config->{artifacts})) {
+    my $resources = ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : [];
+    my $immutable = grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
+        && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ } @$resources;
+    if (($lease_id || $immutable) && !$resourceLeases->matches($lease_id, $resources, $config->{artifacts})) {
         return $cb->({valid=>0, signals=>[], diagnostic=>'immutable resource lease lifecycle is not yet supported'});
     }
     my $payload = _guidanceHostPayload($config, $request, $policy, $provider);
@@ -2164,10 +2164,10 @@ sub _scoreGuidanceThroughOneShotAsync {
         return $cb->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'not_started',
             valid=>0, signals=>[], diagnostic=>'native mixer is unavailable'});
     }
-    if (ref($config) eq 'HASH' && ref($config->{resources_v3}) eq 'ARRAY'
-            && (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
-                && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ } @{$config->{resources_v3}})
-            && !$resourceLeases->matches($lease_id, $config->{resources_v3}, $config->{artifacts})) {
+    my $resources = ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : [];
+    my $immutable = grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
+        && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ } @$resources;
+    if (($lease_id || $immutable) && !$resourceLeases->matches($lease_id, $resources, $config->{artifacts})) {
         return $cb->({valid=>0, signals=>[], diagnostic=>'immutable resource lease lifecycle is not yet supported'});
     }
     my $job = eval {
@@ -2237,9 +2237,18 @@ sub _runGenericGuidance {
             Plugins::BlissGuidance::Discovery::acquire_artifacts($provider, $effective,
                 {%$trusted, source_tracks=>$seeds,
                     %{Plugins::BlissMixerLab::GuidanceProviderAdapter::provider_job_context($job, $context->{policies})}}, sub {
-                    return if $received++ || !$is_live->();
+                    return if $received++;
                     my $acquisition = shift;
+                    my $artifact_lease = ref($acquisition) eq 'HASH' ? $acquisition->{artifact_lease_v1} : undef;
+                    my $release_unconsumed = sub {
+                        return unless ref($artifact_lease) eq 'HASH' && ref($artifact_lease->{release}) eq 'CODE';
+                        eval { $artifact_lease->{release}->(); 1 }
+                            or $log->warn("Guidance provider $id could not release an unused artifact");
+                        undef $artifact_lease;
+                    };
+                    unless ($is_live->()) { $release_unconsumed->(); return }
                     unless (ref($acquisition) eq 'HASH' && $acquisition->{available} && $still_current->()) {
+                        $release_unconsumed->();
                         $log->warn("Guidance provider $id could not prepare its data") if $still_current->();
                         $done->({valid=>0}); return;
                     }
@@ -2255,6 +2264,7 @@ sub _runGenericGuidance {
                             observe=>($context->{mode} || '') eq 'observe' ? 1 : 0,
                             trusted_context=>{%$trusted, as_of_unix_seconds=>int(time()),
                                 provider_artifacts=>$acquisition->{artifacts},
+                                (defined($artifact_lease) ? (provider_artifact_lease_v1=>$artifact_lease) : ()),
                                 register_resource_lease_v1=>sub {
                                     die 'duplicate resource lease registration' if $registered_lease;
                                     $registered_lease = shift;
@@ -2262,7 +2272,8 @@ sub _runGenericGuidance {
                                 }},
                             native_config=>sub {
                                 my $config = Plugins::BlissGuidance::Discovery::native_spi_config(@_);
-                                if (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
+                                die 'provider artifact lease was not registered' if $artifact_lease && !$registered_lease;
+                                if ($registered_lease || grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
                                         && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ }
                                         @{ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : []}) {
                                     my $token = 'lab-' . ++$resourceLeaseSerial;
@@ -2294,6 +2305,7 @@ sub _runGenericGuidance {
                             },
                         }, sub {
                             my $result = shift;
+                            $release_unconsumed->() if !$lease_id;
                             $log->warn("Guidance provider $id failed; continuing without its guidance")
                                 unless ref($result) eq 'HASH' && $result->{valid};
                             $done->($result);

@@ -108,6 +108,7 @@ sub acquire_artifacts {
             available => $result->{available} ? 1 : 0,
             artifacts => [ @{$result->{artifacts}} ],
             diagnostic => defined $result->{diagnostic} ? $result->{diagnostic} : '',
+            (exists($result->{artifact_lease_v1}) ? (artifact_lease_v1=>$result->{artifact_lease_v1}) : ()),
         });
     };
     my $call_error;
@@ -414,6 +415,12 @@ sub _validate_acquisition_result {
     return 'available is invalid'
         unless defined $result->{available} && $result->{available} =~ /^(?:0|1)$/;
     return 'artifacts is not an array' unless ref($result->{artifacts}) eq 'ARRAY';
+    if (exists $result->{artifact_lease_v1}) {
+        my $lease = $result->{artifact_lease_v1};
+        return 'artifact lease is invalid' unless $result->{available} && @{$result->{artifacts}}
+            && ref($lease) eq 'HASH' && defined($lease->{durable}) && !ref($lease->{durable})
+            && "$lease->{durable}" eq '1' && ref($lease->{guard}) && ref($lease->{release}) eq 'CODE';
+    }
     return 'diagnostic is invalid'
         if exists $result->{diagnostic} && (!defined $result->{diagnostic} || ref($result->{diagnostic}));
     for my $artifact (@{$result->{artifacts}}) {
