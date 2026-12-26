@@ -1274,6 +1274,38 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     'static weights', undef, 0, 0, $lb_profile,
 ), ['track-match'], 'ListenBrainz artist evidence influences final Lab selection');
 {
+    my $policies = [{channel=>'performer', policy=>'bounded_influence', weight=>0.8,
+        signal_interpretation=>'positive_presence', confidence_handling=>'ignore', combination=>'independent'}];
+    my $generic = Plugins::BlissMixerLab::GenericGuidanceSelection::profile('unfamiliar-provider',
+        ['unmatched','track-match'], $policies, {valid=>1, v3_signals=>[
+            {candidate_id=>'track-match', channel=>'performer', scope=>'global', score=>1, confidence=>1},
+        ]});
+    $generic->{similarity_report} = Plugins::BlissMixerLab::GenericSimilarityPresentation::profile({
+        source_label=>'ListenBrainz', compact_label=>'listenbrainz', channel_roles=>{performer=>'artist'},
+    }, $policies, $generic);
+    local $TestLog::DEBUG_ENABLED = 1;
+    local @TestLog::DEBUG_LINES;
+    my $legacy = Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
+        'static weights', undef, 0, 0, $lb_profile);
+    my @legacy_debug = @TestLog::DEBUG_LINES;
+    @TestLog::DEBUG_LINES = ();
+    my $generic_result = Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, 0, undef, 0, sub { 0.5 }, undef, 0,
+        'static weights', undef, 0, 0, undef, [$generic]);
+    is_deeply($generic_result, $legacy, 'generic similarity scoring retains the existing selected candidate');
+    is_deeply([grep { /^(?:    Diagnostics:|    Selection:)/ } @TestLog::DEBUG_LINES],
+        [grep { /^(?:    Diagnostics:|    Selection:)/ } @legacy_debug],
+        'generic similarity diagnostics preserve the complete existing message bodies');
+    is(Plugins::BlissMixerLab::Plugin::_selectionEvidenceTier({track=>$lastfm_track_candidates[1],
+        generic_guidance=>[{similarity_report=>$generic->{similarity_report}}]}),
+        'listenbrainz (a)', 'generic similarity evidence preserves the established compact tier');
+    my $details = Plugins::BlissMixerLab::Plugin::_candidateSelectionSummaryDetails(
+        [], {}, 2, undef, 0, 0, 0, 0, 0, undef, undef, [$generic]);
+    is_deeply($details, ['ListenBrainz artists=1/2 (bounded-influence=80%)'],
+        'generic similarity summary preserves the established provider detail');
+}
+{
     local $TestLog::DEBUG_ENABLED = 1;
     local @TestLog::DEBUG_LINES;
     my $library_profile = {active=>1, by_url=>{

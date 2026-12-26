@@ -4,6 +4,8 @@ use Test::More;
 BEGIN {
     require './BlissMixerLab/GenericGuidanceSelection.pm';
     $INC{'Plugins/BlissMixerLab/GenericGuidanceSelection.pm'} = __FILE__;
+    require './BlissMixerLab/GenericSimilarityPresentation.pm';
+    $INC{'Plugins/BlissMixerLab/GenericSimilarityPresentation.pm'} = __FILE__;
 }
 require './BlissMixerLab/GenericGuidanceRunner.pm';
 
@@ -25,6 +27,20 @@ is($budget->({provider=>{descriptor=>{
 
 my @contexts = map { {provider=>{provider_id=>$_}, resolved=>{effective=>{}},
     policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}]} } qw(first failing second);
+my $similarity_context = {provider=>{provider_id=>'third-party', descriptor=>{presentation=>{
+    similarity_logging=>{source_label=>'Example', compact_label=>'example',
+        channel_roles=>{related_performer=>'artist'}}}}},
+    policies=>[{channel=>'related_performer', policy=>'bounded_influence', weight=>0.8}],
+    scoring_options=>{related_performer=>{signal_interpretation=>'positive_presence',
+        confidence_handling=>'ignore', combination=>'independent'}}};
+my $no_match_profiles;
+Plugins::BlissMixerLab::GenericGuidanceRunner::run([$similarity_context], [qw(a b)], {
+    score=>sub { $_[1]->({valid=>1, v3_signals=>[]}) },
+}, sub { $no_match_profiles = shift });
+is(scalar @$no_match_profiles, 1, 'a successful similarity provider remains visible even when there are no matches');
+is_deeply(Plugins::BlissMixerLab::GenericSimilarityPresentation::summary(
+    $no_match_profiles->[0]{similarity_report}, 2), ['Example artists=0/2 (bounded-influence=80%)'],
+    'zero-match summary uses provider-owned roles and the selected policy');
 my (@called, $answer, $callbacks);
 Plugins::BlissMixerLab::GenericGuidanceRunner::run(\@contexts, ['a'], {
     score=>sub {

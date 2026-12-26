@@ -2,6 +2,7 @@ package Plugins::BlissMixerLab::GenericGuidanceRunner;
 use strict;
 use warnings;
 use Plugins::BlissMixerLab::GenericGuidanceSelection;
+use Plugins::BlissMixerLab::GenericSimilarityPresentation;
 
 sub deadline_ms {
     my $context = shift;
@@ -66,6 +67,10 @@ sub run {
                 my $descriptor = $context->{provider}{descriptor};
                 $profile->{presentation} = $descriptor->{presentation}
                     if ref($descriptor) eq 'HASH' && ref($descriptor->{presentation}) eq 'HASH';
+                my $similarity = ref($profile->{presentation}) eq 'HASH'
+                    ? Plugins::BlissMixerLab::GenericSimilarityPresentation::profile(
+                        $profile->{presentation}{similarity_logging}, $policies, $profile) : undef;
+                $profile->{similarity_report} = $similarity if $similarity;
                 # The second completion value is diagnostic only and must never
                 # enter the selection profiles returned as the first value.
                 if (($context->{mode} || '') eq 'observe') {
@@ -73,7 +78,7 @@ sub run {
                         if ref($result->{diagnostics}) eq 'HASH';
                     push @observations, $profile;
                 } else {
-                    push @profiles, $profile if keys %{$profile->{by_candidate}};
+                    push @profiles, $profile if keys(%{$profile->{by_candidate}}) || $similarity;
                 }
             }
             $next->() if $next;
