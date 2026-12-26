@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: chrober/bliss-mixer
-          ref: 3f185c0400090ce07aa53af053237e71cc8f27b8
+          ref: ad97a900c1807617dc346bf5536206f76d44e043
           path: integration/mixer
       - uses: actions/checkout@v7
         with:
@@ -91,6 +91,8 @@ jobs:
           curl -fsS http://127.0.0.1:19357/api/ready >/dev/null
           export BLISS_LAB_V3_FIXTURE_URL=http://127.0.0.1:19357/api/guidance/score
           export BLISS_LAB_V3_PYTHON="$(command -v python3)"
+          export BLISS_LAB_V3_MIXER="$PWD/integration/mixer/target/debug/bliss-mixer"
           export BLISS_LAB_V3_LISTENBRAINZ="$PWD/integration/native-listenbrainz/target/debug/bliss-guidance-listenbrainz"
           export BLISS_LAB_V3_LISTENBRAINZ_LYRION="$PWD/integration/lyrion-listenbrainz"
           perl tests/plugin_contract.t
+          perl tests/guidance_one_shot_native.t

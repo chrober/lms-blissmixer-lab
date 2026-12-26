@@ -1,6 +1,10 @@
 """Deterministic third-party JSONL fixture, not a production provider."""
 import json
+import os
 import sys
+
+if os.environ.get('BLISS_TEST_EXPECT_SECRET') == '1' and os.environ.get('BLISS_TEST_PRIVATE_VALUE') != 'private-value':
+    sys.exit(4)
 
 selected = []
 for line in sys.stdin:

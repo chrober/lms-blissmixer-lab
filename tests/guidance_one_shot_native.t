@@ -1,0 +1,37 @@
+use strict;
+use warnings;
+use Test::More;
+use File::Temp qw(tempdir);
+use File::Spec;
+use FindBin;
+use Time::HiRes ();
+use JSON::PP ();
+use lib "$FindBin::Bin/..", "$FindBin::Bin/../BlissMixerLab/SharedInventory/lib";
+use Plugins::BlissMixerLab::GuidanceOneShot;
+
+my $mixer = $ENV{BLISS_LAB_V3_MIXER};
+my $python = $ENV{BLISS_LAB_V3_PYTHON};
+plan skip_all => 'set the native mixer and Python paths for this integration test' unless $mixer && $python;
+my $fixture = File::Spec->rel2abs("$FindBin::Bin/fixtures/generic-v3-provider.py");
+my $request = {
+    request_version=>'guidance_host_request_v1', job_id=>'job', request_id=>'request', deadline_ms=>5000,
+    provider=>{provider_id=>'third-party-native', program=>$python, argv=>[$fixture], options=>{}, artifacts=>[], resources=>[]},
+    policy=>{selected_channels=>[{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.8}]},
+    context=>{scope=>'global'}, candidates=>[{candidate_id=>'track-match'}],
+};
+my $directory = tempdir(CLEANUP=>1);
+my $job = Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$directory, program=>$mixer,
+    request=>$request, environment=>{BLISS_TEST_EXPECT_SECRET=>'1', BLISS_TEST_PRIVATE_VALUE=>'private-value'});
+my $limit = Time::HiRes::time() + 15;
+my $result;
+while (Time::HiRes::time() < $limit) {
+    $result = $job->poll;
+    last unless ($result->{state} || '') eq 'running';
+    Time::HiRes::sleep(0.05);
+}
+is($result->{state}, 'completed', 'real one-shot worker completes');
+ok($result->{response}{valid}, 'native provider received its required private environment');
+is($result->{response}{reader_lifecycle_v1}, 'reaped', 'native reader was reaped before response');
+is($result->{response}{v3_signals}[0]{candidate_id}, 'track-match', 'real native signal returns');
+unlike(JSON::PP::encode_json($result->{response}), qr/private-value/, 'credential is absent from the returned response');
+done_testing();
