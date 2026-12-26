@@ -47,4 +47,23 @@ my $result = $job->poll;
 is($result->{state}, 'completed', 'reads completed native response');
 is($result->{response}{reader_lifecycle_v1}, 'reaped', 'preserves reader lifecycle proof');
 ok(!-e $request_file, 'removes request only after worker completion');
+SKIP: {
+    skip 'JSON::XS is not installed', 2 unless eval { require JSON::XS; 1 };
+    my $boolean_request;
+    my $boolean_job = eval { Plugins::BlissMixerLab::GuidanceOneShot->start(
+        work_dir=>$parent, program=>'trusted-mixer', request=>{observation_only=>JSON::XS::true},
+        environment=>{}, spawn=>sub {
+            my %args = @_;
+            open my $fh, '<:raw', $args{command}[2] or die $!;
+            $boolean_request = do { local $/; <$fh> };
+            close $fh;
+            return LocalWorker->new(\%args);
+        }) };
+    ok($boolean_job, 'one-shot request supports the host JSON boolean type');
+    if ($boolean_job) {
+        ok(JSON::PP::decode_json($boolean_request)->{observation_only}, 'observation remains a JSON boolean');
+        $boolean_job->poll;
+        $boolean_job->poll;
+    } else { fail('observation remains a JSON boolean') }
+}
 done_testing();
