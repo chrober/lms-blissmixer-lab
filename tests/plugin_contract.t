@@ -1889,6 +1889,13 @@ SKIP: {
         local $TestPrefs::values{'plugin.guidancelastfm'}{api_key} = 'fixture-key';
         local @INC = (@INC, "$FindBin::Bin/../BlissMixerLab/SharedInventory/lib");
         my ($private_environment, $serialized_request);
+        require POSIX;
+        local *TestNativeGuidanceWorker::poll = sub {
+            my $waited = waitpid($_[0]{pid}, POSIX::WNOHANG());
+            return {state=>'running'} if $waited == 0;
+            return {state=>'failed'} if $waited < 0 || $? != 0;
+            return {state=>'completed'};
+        };
         local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughOneShotAsync = sub {
             my ($config, $request, $effective, $source, $environment, $done) = @_;
             $private_environment = $environment;
@@ -1897,12 +1904,24 @@ SKIP: {
             $serialized_request = eval { JSON::PP::encode_json($wire) };
             diag('direct request encoding failed: ' . $@) if $@;
             my $worker = eval { Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$cache_dir,
-                program=>$mixer, request=>$wire, environment=>$environment) };
+                program=>$mixer, request=>$wire, environment=>$environment, spawn=>sub {
+                    my %args = @_;
+                    my $pid = fork();
+                    die 'cannot fork test worker' unless defined $pid;
+                    if (!$pid) {
+                        open STDOUT, '>', $args{stdout_path} or POSIX::_exit(127);
+                        open STDERR, '>', $args{stderr_path} or POSIX::_exit(127);
+                        exec {$args{command}[0]} @{$args{command}};
+                        POSIX::_exit(127);
+                    }
+                    return bless {pid=>$pid}, 'TestNativeGuidanceWorker';
+                }) };
             unless ($worker) { diag('direct worker start failed: ' . ($@ || 'unknown')); return $done->({valid=>0}) }
             my $limit = Time::HiRes::time() + 15;
             my $result;
             while (Time::HiRes::time() < $limit) {
-                $result = $worker->poll;
+                $result = eval { $worker->poll };
+                unless ($result) { diag('direct worker poll failed: ' . ($@ || 'unknown')); last }
                 last unless ($result->{state} || '') eq 'running';
                 Time::HiRes::sleep(0.05);
             }
