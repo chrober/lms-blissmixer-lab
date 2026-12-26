@@ -1720,19 +1720,16 @@ sub _dstmMix {
 
             my $dstm_tracks = $prefs->get('dstm_tracks') || DEF_NUM_DSTM_TRACKS;
             my $lastfmContext = _lastfmGuidanceContext();
-            my $listenbrainzContext = _listenbrainzGuidanceContext();
             my $genericContexts = _genericGuidanceContexts();
             my ($targetConflict, $genericTargetConflict);
-            ($lastfmContext, $listenbrainzContext, $targetConflict, $genericContexts, $genericTargetConflict) =
-                _resolveTargetShareConflict($lastfmContext, $listenbrainzContext, $genericContexts);
+            ($lastfmContext, undef, $targetConflict, $genericContexts, $genericTargetConflict) =
+                _resolveTargetShareConflict($lastfmContext, {}, $genericContexts);
             if ($targetConflict) {
                 $log->warn($genericTargetConflict
                     ? 'Multiple target-share guidance policies are active; their target-share adjustments are disabled for this mix. Select target share for only one provider.'
                     : 'Multiple target-share guidance policies are active; their artist adjustments are disabled for this mix. Select target share for only one provider.');
             }
             my $hasActiveGenericGuidance = _hasActiveGenericGuidance($genericContexts);
-            my $listenbrainzActive = $listenbrainzContext->{enabled}
-                && ($listenbrainzContext->{track_guidance} || $listenbrainzContext->{artist_level});
             my $lastfmAvailable = $lastfmContext->{enabled} ? 1 : 0;
             my $lastfmProbability = $lastfmContext->{artist_strategy} eq 'target_share'
                 ? $lastfmContext->{artist_level} : 0;
@@ -1773,11 +1770,11 @@ sub _dstmMix {
                 $lastfmWeighting, $playCountInfluence
             );
             $poolMultiplier = 10
-                if ($lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive || $hasActiveGenericGuidance)
+                if ($lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $hasActiveGenericGuidance)
                 && $poolMultiplier < 10;
             my $requestCount = $dstm_tracks * $poolMultiplier;
             my $expandedSelection = $lastfmWeighting || $playCountWeighting
-                || $lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $listenbrainzActive || $hasActiveGenericGuidance;
+                || $lastfmTrackGuidance || $localLibraryWeighting || $providerRefinements || $hasActiveGenericGuidance;
             my $shuffle = $expandedSelection ? 0 : 1;
             main::DEBUGLOG && $log->debug(sprintf(
                 'Candidate generation: strategy=%s, seeds=%d, requested=%d, selecting=%d, pool multiplier=%d, shuffle=%d, Last.fm artist mode=%s, artist probability=%d%%, artist influence=%d%%, play-count influence=%+d, Last.fm track influence=%d%%, last-played influence=%+d (horizon=%dd), library-age influence=%+d (horizon=%dd)',
@@ -2020,7 +2017,7 @@ sub _dstmMix {
                                 else {
                                     _selectViaLastFm(@lastfmArgs);
                                 }
-                            } elsif ($playCountWeighting || $localLibraryWeighting || $providerLocalSignals || $listenbrainzActive || $hasActiveGenericGuidance) {
+                            } elsif ($playCountWeighting || $localLibraryWeighting || $providerLocalSignals || $hasActiveGenericGuidance) {
                                 my $weightedUrls = _selectWeightedCandidates(
                                     \@trackObjs, $dstm_tracks, $playCountInfluence,
                                     undef, 0, undef, undef, 0, $strategy,
@@ -2043,22 +2040,7 @@ sub _dstmMix {
                             };
                             my $complete_selection = sub {
                                 my $localSignals = shift;
-                                return $with_generic->($localSignals, undef) unless $listenbrainzActive;
-                                Plugins::BlissMixerLab::GuidanceProviderAdapter::lastfm_evidence_from_provider_async(
-                                    \@seedsToUse, \@trackObjs, $listenbrainzContext->{provider}, $listenbrainzContext->{resolved},
-                                    { trusted_context => {}, native_config => sub { Plugins::BlissGuidance::Discovery::native_spi_config(@_) },
-                                      score_batch_async => sub {
-                                          my ($config, $request, $done) = @_;
-                                          _scoreGuidanceThroughMixerAsync($port, $config, $request,
-                                              $listenbrainzContext->{resolved}{effective}, $listenbrainzContext->{provider}, $done);
-                                      } },
-                                    sub {
-                                        my $evidence = shift;
-                                        my $profile = Plugins::BlissMixerLab::ListenBrainzSelection::prepare(
-                                            \@trackObjs, $evidence, $listenbrainzContext);
-                                        $with_generic->($localSignals, $profile);
-                                    },
-                                );
+                                $with_generic->($localSignals, undef);
                             };
                             if ($providerLocalSignals) {
                                 Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider_async(
@@ -2739,7 +2721,7 @@ sub _genericGuidanceContexts {
         my $id = $provider->{provider_id} || next;
         # These existing paths retain their established scoring and logging
         # until they too are migrated to policy-driven selection.
-        next if $id eq 'lastfm' || $id eq 'listenbrainz' || $id eq 'library-signals';
+        next if $id eq 'lastfm' || $id eq 'library-signals';
         next unless $provider->{available} && ref($provider->{descriptor}) eq 'HASH';
         my $descriptor = $provider->{descriptor};
         next unless ref($descriptor->{native_spi}) eq 'HASH'
