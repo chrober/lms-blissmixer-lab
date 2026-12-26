@@ -38,6 +38,7 @@ use Plugins::BlissMixerLab::ListenBrainzSelection;
 use Plugins::BlissMixerLab::LocalLibrarySignals;
 use Plugins::BlissMixerLab::GuidanceProviderAdapter;
 use Plugins::BlissMixerLab::GenericGuidanceRunner;
+use Plugins::BlissMixerLab::GuidanceOneShot;
 use Plugins::BlissMixerLab::GenericSimilarityPresentation;
 use Plugins::BlissMixerLab::RepeatIdentitySnapshot;
 use Plugins::BlissMixerLab::CandidateLibrarySnapshot;
@@ -2157,6 +2158,43 @@ sub _scoreGuidanceThroughMixerAsync {
     )->post("http://localhost:$port/api/guidance/score", 'Content-Type'=>'application/json;charset=utf-8', to_json($payload));
 }
 
+sub _scoreGuidanceThroughOneShotAsync {
+    my ($config, $request, $policy, $provider, $environment, $cb, $lease_id) = @_;
+    unless ($mixerBinary && -f $mixerBinary) {
+        return $cb->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'not_started',
+            valid=>0, signals=>[], diagnostic=>'native mixer is unavailable'});
+    }
+    if (ref($config) eq 'HASH' && ref($config->{resources_v3}) eq 'ARRAY'
+            && (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
+                && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ } @{$config->{resources_v3}})
+            && !$resourceLeases->matches($lease_id, $config->{resources_v3}, $config->{artifacts})) {
+        return $cb->({valid=>0, signals=>[], diagnostic=>'immutable resource lease lifecycle is not yet supported'});
+    }
+    my $job = eval {
+        my $cache_dir = Slim::Utils::Prefs::preferences('server')->get('cachedir');
+        Plugins::BlissMixerLab::GuidanceOneShot->start(
+            work_dir=>$cache_dir, program=>$mixerBinary, environment=>$environment,
+            request=>_guidanceHostPayload($config, $request, $policy, $provider));
+    };
+    return $cb->({valid=>0, signals=>[], diagnostic=>'could not start isolated guidance worker'}) unless $job;
+    # Keep polling even if the caller's deadline expires: a late native
+    # response may be the only proof that the leased reader has been reaped.
+    my $poll;
+    $poll = sub {
+        my $state = eval { $job->poll };
+        if ($state && (($state->{state} || '') eq 'running' || ($state->{state} || '') eq 'cancelling')) {
+            Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 0.05, $poll);
+            return;
+        }
+        undef $poll;
+        my $response = $state && ref($state->{response}) eq 'HASH' ? $state->{response}
+            : {valid=>0, signals=>[], diagnostic=>'isolated guidance worker failed'};
+        _dispatchGuidanceDiagnostics($provider, $response);
+        $cb->($response);
+    };
+    Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 0.01, $poll);
+}
+
 sub _runGenericGuidance {
     my ($port, $contexts, $seeds, $tracks, $trusted, $still_current, $callback) = @_;
     unless (ref($contexts) eq 'ARRAY' && @$contexts) { $callback->([]); return }
@@ -2190,8 +2228,8 @@ sub _runGenericGuidance {
             $id =~ s/[^A-Za-z0-9._-]/_/g;
             my $environment = eval { Plugins::BlissGuidance::Discovery::process_environment($provider, $effective,
                 {%$trusted, %{Plugins::BlissMixerLab::GuidanceProviderAdapter::provider_job_context($job, $context->{policies})}}) };
-            if ($@ || ref($environment) ne 'HASH' || keys %$environment) {
-                $log->warn("Guidance provider $id requires an unsupported per-provider process environment");
+            if ($@ || ref($environment) ne 'HASH') {
+                $log->warn("Guidance provider $id has an invalid process environment");
                 $done->({valid=>0}); return;
             }
             my $received = 0;
@@ -2238,14 +2276,22 @@ sub _runGenericGuidance {
                                 return $config;
                             },
                             score_batch_async=>sub { my ($config, $request, $complete) = @_;
-                                _scoreGuidanceThroughMixerAsync($port, $config, $request, \%wire, $provider, sub {
+                                my $complete_with_lease = sub {
                                     my $result = shift;
                                     if ($lease_id && ref($result) eq 'HASH'
                                             && ($result->{response_version} || '') eq 'guidance_host_response_v1') {
                                         $resourceLeases->settle($lease_id, $result->{reader_lifecycle_v1});
                                     }
                                     $complete->($result);
-                                }, $lease_id) },
+                                };
+                                if (keys %$environment) {
+                                    _scoreGuidanceThroughOneShotAsync($config, $request, \%wire, $provider,
+                                        $environment, $complete_with_lease, $lease_id);
+                                } else {
+                                    _scoreGuidanceThroughMixerAsync($port, $config, $request, \%wire, $provider,
+                                        $complete_with_lease, $lease_id);
+                                }
+                            },
                         }, sub {
                             my $result = shift;
                             $log->warn("Guidance provider $id failed; continuing without its guidance")
