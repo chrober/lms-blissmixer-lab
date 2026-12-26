@@ -1044,6 +1044,18 @@ my $lastfm_context = Plugins::BlissMixerLab::Plugin::_lastfmGuidanceContext();
         {}, {}, [$generic->[0], $other, $observer]);
     ok($mixed_conflict, 'two generic active targets are detected as a conflict');
     is(scalar @$remaining, 2, 'conflict preserves bounded guidance and passive observation');
+    my $artist_generic = {provider=>{provider_id=>'custom', descriptor=>{presentation=>{
+        similarity_logging=>{channel_roles=>{performer=>'artist'}}}}}, policies=>[
+        {channel=>'performer', policy=>'target_share', weight=>0.75, target_percent=>75},
+        {channel=>'recording', policy=>'bounded_influence', weight=>0.5}]};
+    my $generic_target_warning;
+    (undef, undef, $mixed_conflict, $remaining, $generic_target_warning) =
+        Plugins::BlissMixerLab::Plugin::_resolveTargetShareConflict(
+            {enabled=>1, artist_strategy=>'target_share', artist_level=>75}, {}, [$artist_generic]);
+    ok($mixed_conflict && !$generic_target_warning,
+        'generic artist targets preserve the established artist-only conflict diagnostic');
+    is_deeply($remaining->[0]{policies}, [{channel=>'recording', policy=>'bounded_influence', weight=>0.5}],
+        'generic artist conflict does not suppress independent recording guidance');
 }
 is($lastfm_context->{track_guidance}, 40,
     'Last.fm track guidance comes from the provider policy');
