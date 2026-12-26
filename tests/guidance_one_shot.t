@@ -51,7 +51,7 @@ SKIP: {
     skip 'JSON::XS is not installed', 2 unless eval { require JSON::XS; 1 };
     my $boolean_request;
     my $boolean_job = eval { Plugins::BlissMixerLab::GuidanceOneShot->start(
-        work_dir=>$parent, program=>'trusted-mixer', request=>{observation_only=>JSON::XS::true},
+        work_dir=>$parent, program=>'trusted-mixer', request=>{observation_only=>JSON::XS::true()},
         environment=>{}, spawn=>sub {
             my %args = @_;
             open my $fh, '<:raw', $args{command}[2] or die $!;
