@@ -282,6 +282,11 @@ sub _validate_descriptor {
     }
     my $native = $descriptor->{native_spi};
     return 'native_spi is not an object' unless ref($native) eq 'HASH';
+    if (exists $native->{host_budget_ms}) {
+        my $budget = $native->{host_budget_ms};
+        return 'native host budget is invalid' unless defined($budget) && !ref($budget)
+            && $budget =~ /\A[0-9]+\z/ && $budget =~ /[1-9]/;
+    }
     return 'native provider ID is invalid'
         unless ($native->{provider_id} || '') =~ /^[a-z][a-z0-9-]{1,63}$/;
     return 'native SPI version is unsupported'

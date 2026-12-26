@@ -2195,7 +2195,8 @@ sub _runGenericGuidance {
                 $log->warn("Guidance provider $id timed out; continuing without its guidance");
                 $timeout->();
             };
-            Slim::Utils::Timers::setTimer($owner, Time::HiRes::time() + 2, $timer);
+            my $budget = Plugins::BlissMixerLab::GenericGuidanceRunner::deadline_ms($context);
+            Slim::Utils::Timers::setTimer($owner, Time::HiRes::time() + $budget / 1000, $timer);
             return sub { Slim::Utils::Timers::killTimers($owner, $timer) };
         },
         score=>sub {

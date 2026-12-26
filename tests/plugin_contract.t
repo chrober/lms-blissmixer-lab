@@ -1296,7 +1296,9 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     no warnings 'redefine';
     local $TestLog::DEBUG_ENABLED = 1;
     local @TestLog::DEBUG_LINES;
-    local *Slim::Utils::Timers::setTimer = sub {};
+    my @deadlines;
+    local *Time::HiRes::time = sub { 1000 };
+    local *Slim::Utils::Timers::setTimer = sub { push @deadlines, $_[1] };
     local *Slim::Utils::Timers::killTimers = sub {};
     local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
     local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
@@ -1310,12 +1312,13 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     };
     my $profiles;
     Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{mode=>'observe',
-        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{native_spi=>{host_budget_ms=>12000}, controls=>[
             {key=>'rating_strength', guidance_channel=>'rating'}]}},
         resolved=>{valid=>1, enabled=>1, effective=>{rating_strength=>0}},
         policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0}],
     }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $profiles = shift });
     is_deeply($profiles, [], 'observed native signals do not enter selection');
+    is($deadlines[0], 1012, 'generic provider host deadline includes its bounded declared preparation budget');
     is($wire->{policy}{selected_channels}[0]{weight}, 0, 'observer sends a zero-weight native channel');
     ok(scalar(grep { /Guidance observation:.*third-party.*rating.*0\.800/ } @TestLog::DEBUG_LINES),
         'validated observed provider signals reach debug diagnostics');

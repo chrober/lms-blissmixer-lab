@@ -7,6 +7,22 @@ BEGIN {
 }
 require './BlissMixerLab/GenericGuidanceRunner.pm';
 
+my $budget = Plugins::BlissMixerLab::GenericGuidanceRunner->can('deadline_ms') || sub { undef };
+is($budget->({}), 2000,
+    'a provider without a budget declaration retains the default deadline');
+is($budget->({provider=>{descriptor=>{
+    native_spi=>{host_budget_ms=>12000}}}}), 12000,
+    'a provider can request a bounded end-to-end budget covering native preparation');
+is($budget->({provider=>{descriptor=>{
+    native_spi=>{host_budget_ms=>999999}}}}), 15000,
+    'the host caps an excessive provider budget');
+is($budget->({provider=>{descriptor=>{
+    native_spi=>{host_budget_ms=>'invalid'}}}}), 2000,
+    'an invalid budget cannot remove the host deadline');
+is($budget->({provider=>{descriptor=>{
+    native_spi=>{host_budget_ms=>'000010'}}}}), 10,
+    'leading zeroes do not turn a small requested budget into the maximum');
+
 my @contexts = map { {provider=>{provider_id=>$_}, resolved=>{effective=>{}},
     policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}]} } qw(first failing second);
 my (@called, $answer, $callbacks);
