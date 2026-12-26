@@ -1,0 +1,74 @@
+package Plugins::BlissMixerLab::GuidanceOneShot;
+use strict;
+use warnings;
+use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
+use File::Spec;
+use File::Temp ();
+use JSON::PP ();
+
+my $MAX_REQUEST = 2 * 1024 * 1024;
+my $MAX_RESPONSE = 8 * 1024 * 1024;
+
+sub start {
+    my ($class, %args) = @_;
+    die 'Guidance work directory is unavailable' unless defined($args{work_dir}) && -d $args{work_dir};
+    die 'Guidance mixer program is unavailable' unless defined($args{program}) && !ref($args{program}) && length($args{program});
+    die 'Guidance request is invalid' unless ref($args{request}) eq 'HASH';
+    my $environment = $args{environment} || {};
+    die 'Guidance process environment is invalid' unless ref($environment) eq 'HASH';
+    for my $key (keys %$environment) {
+        die 'Guidance process environment is invalid' unless $key =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/
+            && defined($environment->{$key}) && !ref($environment->{$key}) && index($environment->{$key}, "\0") < 0;
+    }
+    my $bytes = JSON::PP->new->utf8->canonical->encode($args{request});
+    die 'Guidance request exceeds size limit' if length($bytes) > $MAX_REQUEST;
+    my $directory = File::Temp::tempdir('bliss-guidance-XXXXXXXX', DIR=>$args{work_dir});
+    my $request = File::Spec->catfile($directory, 'request.json');
+    my $stdout = File::Spec->catfile($directory, 'response.json');
+    my $stderr = File::Spec->catfile($directory, 'error.log');
+    sysopen(my $fh, $request, O_WRONLY | O_CREAT | O_EXCL, 0600) or die 'Cannot create private guidance request';
+    binmode $fh, ':raw';
+    print {$fh} $bytes or die 'Cannot write private guidance request';
+    close $fh or die 'Cannot close private guidance request';
+    my $spawn = $args{spawn} || sub {
+        require Plugins::BlissLibrary::Worker;
+        return Plugins::BlissLibrary::Worker->start(@_);
+    };
+    die 'Guidance worker launcher is invalid' unless ref($spawn) eq 'CODE';
+    my $worker;
+    {
+        local %ENV = (%ENV, %$environment);
+        $worker = $spawn->(command=>[$args{program}, '--guidance-request', $request],
+            stdout_path=>$stdout, stderr_path=>$stderr);
+    }
+    die 'Guidance worker did not start' unless ref($worker);
+    return bless {worker=>$worker, directory=>$directory, request=>$request, stdout=>$stdout, stderr=>$stderr}, $class;
+}
+
+sub poll {
+    my $self = shift;
+    return $self->{terminal} if $self->{terminal};
+    my $status = $self->{worker}->poll;
+    return $status if ($status->{state} || '') eq 'running' || ($status->{state} || '') eq 'cancelling';
+    my $response;
+    if (-f $self->{stdout} && !-l $self->{stdout} && -s $self->{stdout} <= $MAX_RESPONSE
+            && open(my $fh, '<:raw', $self->{stdout})) {
+        my $bytes = do { local $/; <$fh> };
+        close $fh;
+        $response = eval { JSON::PP::decode_json($bytes) };
+        $response = undef unless ref($response) eq 'HASH'
+            && ($response->{response_version} || '') eq 'guidance_host_response_v1';
+    }
+    # Never infer a provider's reader lifecycle from the worker process status.
+    # An absent/incomplete response leaves the provider's durable lease held.
+    if ($response && ($status->{state} || '') ne 'completed' && !$status->{exit_status_unknown}) {
+        $response->{valid} = 0;
+    }
+    unlink $self->{request}, $self->{stdout}, $self->{stderr};
+    rmdir $self->{directory};
+    return $self->{terminal} = $response
+        ? {state=>'completed', response=>$response}
+        : {state=>'failed', error=>'Guidance worker returned no complete response'};
+}
+
+1;
