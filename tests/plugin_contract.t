@@ -1634,6 +1634,71 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
 }
 {
     no warnings 'redefine';
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    my ($released, $starts, $fallback, $result) = (0, 0, 0);
+    my $artifacts = [{kind=>'fixture',path=>'/private/artifact'}];
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub {
+        $_[3]->({available=>1, artifacts=>$artifacts,
+            artifact_lease_v1=>{durable=>1, guard=>{}, release=>sub { $released++ }}});
+    };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        my $ctx = $_[2];
+        $fallback++ if $ctx->{omit_optional_resource_v1};
+        $ctx->{register_freshness_lease_v1}->({guard=>{}, is_current=>sub {1}, retry_without_optional_resource_v1=>1})
+            unless $ctx->{omit_optional_resource_v1};
+        $ctx->{register_resource_lease_v1}->({%{$ctx->{provider_artifact_lease_v1}}, resources=>[], artifacts=>$artifacts});
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], artifacts=>$artifacts};
+    };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        $starts++;
+        is($released, 0, 'shared acquisition artifact is retained for each attempt');
+        $_[5]->($starts == 1
+            ? {response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'reaped', valid=>0}
+            : {response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'reaped', valid=>1,
+                v3_signals=>[{candidate_id=>'track-match', channel=>'rating', scope=>'global', score=>1, confidence=>1}]});
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result=shift });
+    is($starts, 2, 'a confirmed failed optional resource is retried once');
+    is($fallback, 1, 'fallback is requested through the generic optional-resource context');
+    ok($result->[0]{by_candidate}{'track-match'}{weight} > 1, 'fallback signals contribute to selection');
+    is($released, 1, 'shared acquisition artifact is released once after the final reader is reaped');
+}
+{
+    no warnings 'redefine';
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    my ($released, $starts, $result) = (0, 0);
+    my $artifacts = [{kind=>'fixture',path=>'/private/artifact'}];
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub {
+        $_[3]->({available=>1, artifacts=>$artifacts,
+            artifact_lease_v1=>{durable=>1, guard=>{}, release=>sub { $released++ }}});
+    };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        my $ctx = $_[2];
+        $ctx->{register_freshness_lease_v1}->({guard=>{}, is_current=>sub {1}, retry_without_optional_resource_v1=>1});
+        $ctx->{register_resource_lease_v1}->({%{$ctx->{provider_artifact_lease_v1}}, resources=>[], artifacts=>$artifacts});
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], artifacts=>$artifacts};
+    };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        $starts++;
+        $_[5]->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'unconfirmed', valid=>0});
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result=shift });
+    is($starts, 1, 'an unconfirmed reader is not retried');
+    is($released, 0, 'an unconfirmed reader retains its artifact lease');
+    is_deeply($result, [], 'an unconfirmed reader contributes no guidance');
+}
+{
+    no warnings 'redefine';
     my (@timers, $acquired, $released, $result, $started);
     local *Slim::Utils::Timers::setTimer = sub { push @timers, $_[2] };
     local *Slim::Utils::Timers::killTimers = sub {};

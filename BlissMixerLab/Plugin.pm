@@ -2264,13 +2264,20 @@ sub _runGenericGuidance {
                 $done->({valid=>0}); return;
             }
             my $received = 0;
-            my ($registered_lease, $lease_id, $freshness_lease);
             Plugins::BlissGuidance::Discovery::acquire_artifacts($provider, $effective,
                 {%$trusted, %realtime, as_of_unix_seconds=>$as_of, source_tracks=>$seeds,
                     %{Plugins::BlissMixerLab::GuidanceProviderAdapter::provider_job_context($job, $context->{policies})}}, sub {
                     return if $received++;
                     my $acquisition = shift;
                     my $artifact_lease = ref($acquisition) eq 'HASH' ? $acquisition->{artifact_lease_v1} : undef;
+                    my $defer_artifact_release = 0;
+                    if (ref($artifact_lease) eq 'HASH' && ref($artifact_lease->{release}) eq 'CODE') {
+                        my $release = $artifact_lease->{release};
+                        $artifact_lease = {%$artifact_lease, release=>sub {
+                            return 1 if $defer_artifact_release;
+                            return $release->();
+                        }};
+                    }
                     my $release_unconsumed = sub {
                         return unless ref($artifact_lease) eq 'HASH' && ref($artifact_lease->{release}) eq 'CODE';
                         eval { $artifact_lease->{release}->(); 1 }
@@ -2289,11 +2296,16 @@ sub _runGenericGuidance {
                         delete $wire{$control->{key}}
                             if $control->{guidance_channel} && !$allowed{$control->{guidance_channel}};
                     }
-                    Plugins::BlissMixerLab::GuidanceProviderAdapter::score_from_provider_async(
+                    my $attempt;
+                    $attempt = sub {
+                        my ($fallback) = @_;
+                        my ($registered_lease, $lease_id, $freshness_lease, $reader_started, $reader_settled);
+                        Plugins::BlissMixerLab::GuidanceProviderAdapter::score_from_provider_async(
                         $seeds, $tracks, $provider, $context->{resolved}, {
                             job_context=>$job, selected_channels=>$context->{policies},
                             observe=>($context->{mode} || '') eq 'observe' ? 1 : 0,
                             trusted_context=>{%$trusted, %realtime, as_of_unix_seconds=>$as_of,
+                                ($fallback ? (omit_optional_resource_v1=>1) : ()),
                                 provider_artifacts=>$acquisition->{artifacts},
                                 (defined($artifact_lease) ? (provider_artifact_lease_v1=>$artifact_lease) : ()),
                                 register_freshness_lease_v1=>sub {
@@ -2328,16 +2340,22 @@ sub _runGenericGuidance {
                                 return $config;
                             },
                             score_batch_async=>sub { my ($config, $request, $complete) = @_;
+                                $reader_started = 1;
                                 $request->{deadline_ms} = $native_budget if defined $native_budget;
                                 my $complete_with_lease = sub {
                                     my $result = shift;
+                                    my $stale = $freshness_lease && !eval { $freshness_lease->{is_current}->() };
+                                    my $retry = !$fallback && $freshness_lease
+                                        && $freshness_lease->{retry_without_optional_resource_v1}
+                                        && $is_live->() && $still_current->()
+                                        && (ref($result) ne 'HASH' || !$result->{valid} || $stale);
+                                    $defer_artifact_release = $retry ? 1 : 0;
                                     if ($lease_id && ref($result) eq 'HASH'
                                             && ($result->{response_version} || '') eq 'guidance_host_response_v1') {
-                                        $resourceLeases->settle($lease_id, $result->{reader_lifecycle_v1});
+                                        $reader_settled = $resourceLeases->settle($lease_id, $result->{reader_lifecycle_v1});
                                     }
                                     $result = {%$result, valid=>0, diagnostic=>'guidance source changed during scoring'}
-                                        if ref($result) eq 'HASH' && $freshness_lease
-                                            && !eval { $freshness_lease->{is_current}->() };
+                                        if ref($result) eq 'HASH' && $stale;
                                     $complete->($result);
                                 };
                                 if (keys %$environment) {
@@ -2350,11 +2368,25 @@ sub _runGenericGuidance {
                             },
                         }, sub {
                             my $result = shift;
+                            my $retry = !$fallback && $freshness_lease
+                                && $freshness_lease->{retry_without_optional_resource_v1}
+                                && $is_live->() && $still_current->()
+                                && (ref($result) ne 'HASH' || !$result->{valid})
+                                && (!$reader_started || ($lease_id && $reader_settled));
+                            if ($retry) {
+                                $defer_artifact_release = 0;
+                                $attempt->(1);
+                                return;
+                            }
+                            $defer_artifact_release = 0;
                             $release_unconsumed->() if !$lease_id;
                             $log->warn("Guidance provider $id failed; continuing without its guidance")
                                 unless ref($result) eq 'HASH' && $result->{valid};
+                            undef $attempt;
                             $done->($result);
                         });
+                    };
+                    $attempt->(0);
                 });
         },
     }, sub {
