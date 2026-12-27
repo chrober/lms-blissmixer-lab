@@ -17,6 +17,11 @@ sub file_hash {
 
 my @assets = (
     [
+        'Plugins/BlissGuidance/ResourceLease.pm',
+        'BlissMixerLab/Plugins/BlissGuidance/ResourceLease.pm',
+        '6f8de1aacdc8a00c87d580eac3373ab5ea771a485f088ba69d6f2474f7b6f464',
+    ],
+    [
         'Plugins/BlissGuidance/Policy.pm',
         'BlissMixerLab/Plugins/BlissGuidance/Policy.pm',
         '6aef9836b94b48b1f702d66aad625b2556f8c91f69006033defff5e029a40f0a',
