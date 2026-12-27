@@ -2070,7 +2070,9 @@ sub _dstmMix {
                                 my $localSignals = shift;
                                 $with_generic->($localSignals, undef);
                             };
-                            if ($providerLocalSignals) {
+                            if ($providerLocalSignals && _genericContainsProvider($genericContexts, $providerGuidance->{provider})) {
+                                $complete_selection->(undef);
+                            } elsif ($providerLocalSignals) {
                                 Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_provider_async(
                                     \@trackObjs, $providerGuidance->{provider}, $providerGuidance->{resolved}, int(time()), {
                                         trusted_context => Plugins::BlissMixerLab::GuidanceProviderAdapter::trusted_context_from_mix_request($jsonData),
@@ -2889,6 +2891,14 @@ sub _genericGuidanceNeedsFamilyCapabilities {
     return 0;
 }
 
+sub _genericContainsProvider {
+    my ($contexts, $provider) = @_;
+    return 0 unless ref($contexts) eq 'ARRAY' && ref($provider) eq 'HASH'
+        && defined($provider->{provider_id});
+    return scalar grep { ref($_) eq 'HASH' && ref($_->{provider}) eq 'HASH'
+        && ($_->{provider}{provider_id} || '') eq $provider->{provider_id} } @$contexts;
+}
+
 sub _genericGuidanceContexts {
     my $state = $labprefs->get('guidance_provider_state');
     $state = {schema_version=>1, providers=>{}} unless ref($state) eq 'HASH';
@@ -2898,9 +2908,6 @@ sub _genericGuidanceContexts {
     my @contexts;
     for my $provider (@{$discovery->{providers} || []}) {
         my $id = $provider->{provider_id} || next;
-        # These existing paths retain their established scoring and logging
-        # until they too are migrated to policy-driven selection.
-        next if $id eq 'library-signals';
         next unless $provider->{available} && ref($provider->{descriptor}) eq 'HASH';
         my $descriptor = $provider->{descriptor};
         next unless ref($descriptor->{native_spi}) eq 'HASH'

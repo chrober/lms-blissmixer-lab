@@ -1496,6 +1496,22 @@ ok(!Plugins::BlissMixerLab::Plugin::_genericGuidanceNeedsFamilyCapabilities([{sc
     'independent guidance does not request family capabilities');
 ok(Plugins::BlissMixerLab::Plugin::_genericGuidanceNeedsFamilyCapabilities([{scoring_options=>{history=>{combination=>'bounded_family'}}}]),
     'provider-declared bounded families trigger native capability discovery');
+{
+    no warnings 'redefine';
+    my $provider = {provider_id=>'library-signals', available=>1, descriptor=>{
+        native_spi=>{spi_version=>3}, controls=>[{key=>'history', guidance_channel=>'history',
+            guidance_policy=>'bounded_influence', guidance_combination=>'bounded_family'}]}};
+    local *Plugins::BlissGuidance::Discovery::discover = sub { {providers=>[$provider]} };
+    local *Plugins::BlissGuidance::Policy::resolve = sub { {valid=>1, enabled=>1, effective=>{history=>-70}} };
+    local $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state} = {
+        schema_version=>1, providers=>{'library-signals'=>{enabled=>1}}};
+    my $contexts = Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts();
+    is(scalar(@$contexts), 1, 'Library Signals is included in generic provider discovery');
+    ok(Plugins::BlissMixerLab::Plugin::_genericContainsProvider($contexts, $provider),
+        'the generic provider suppresses its duplicate legacy scoring path');
+    ok(Plugins::BlissMixerLab::Plugin::_genericGuidanceNeedsFamilyCapabilities($contexts),
+        'generic Library Signals requests the bounded-family capability');
+}
 my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     'track-match'=>{weight=>8, contributions=>[{channel=>'rating', contribution=>0.9,
         explanations=>[{message_key=>'rating.observed', parameters=>{stars=>4}}]}]},

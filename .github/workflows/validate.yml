@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: chrober/lms-guidance-library-signals
-          ref: 5452a8c64b3dfbc571ea99f26ae611e320035f1e
+          ref: a91952df3d4f6f4a731fd4e307892461dc8d9990
           path: integration/lyrion-library-signals
       - uses: dtolnay/rust-toolchain@1.97.1
       - name: Install host test dependencies
