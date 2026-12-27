@@ -1695,6 +1695,40 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     local *Slim::Utils::Timers::setTimer = sub {};
     local *Slim::Utils::Timers::killTimers = sub {};
     local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    my ($released, $starts, $fallback, $result) = (0, 0, 0);
+    my $artifacts = [{kind=>'fixture',path=>'/private/artifact'}];
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub {
+        $_[3]->({available=>1, artifacts=>$artifacts,
+            artifact_lease_v1=>{durable=>1, guard=>{}, release=>sub { $released++ }}});
+    };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        my $ctx = $_[2];
+        $fallback++ if $ctx->{omit_optional_resource_v1};
+        $ctx->{register_freshness_lease_v1}->({guard=>{}, is_current=>sub {0}, retry_without_optional_resource_v1=>1})
+            unless $ctx->{omit_optional_resource_v1};
+        $ctx->{register_resource_lease_v1}->({%{$ctx->{provider_artifact_lease_v1}}, resources=>[], artifacts=>$artifacts});
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], artifacts=>$artifacts};
+    };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        $starts++;
+        is($released, 0, 'artifact survives a stale optional resource before scoring');
+        $_[5]->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'reaped', valid=>1,
+            v3_signals=>[{candidate_id=>'track-match', channel=>'rating', scope=>'global', score=>1, confidence=>1}]});
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result=shift });
+    is($starts, 1, 'an already-stale optional resource never starts its native reader');
+    is($fallback, 1, 'an already-stale optional resource requests the generic fallback');
+    ok($result->[0]{by_candidate}{'track-match'}{weight} > 1, 'fresh fallback signals remain usable');
+    is($released, 1, 'fallback releases the acquired artifact after its reader is reaped');
+}
+{
+    no warnings 'redefine';
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
     my ($released, $starts, $result) = (0, 0);
     my $artifacts = [{kind=>'fixture',path=>'/private/artifact'}];
     local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub {
