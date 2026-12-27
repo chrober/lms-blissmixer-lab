@@ -1721,6 +1721,35 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
 }
 {
     no warnings 'redefine';
+    my (@timers, $finish, $released, $starts, $result);
+    local *Slim::Utils::Timers::setTimer = sub { push @timers, $_[2] };
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    my $artifacts = [{kind=>'fixture',path=>'/private/artifact'}];
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub {
+        $_[3]->({available=>1, artifacts=>$artifacts,
+            artifact_lease_v1=>{durable=>1, guard=>{}, release=>sub { $released++ }}});
+    };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        my $ctx = $_[2];
+        $ctx->{register_freshness_lease_v1}->({guard=>{}, is_current=>sub {1}, retry_without_optional_resource_v1=>1});
+        $ctx->{register_resource_lease_v1}->({%{$ctx->{provider_artifact_lease_v1}}, resources=>[], artifacts=>$artifacts});
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], artifacts=>$artifacts};
+    };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub { $starts++; $finish=$_[5] };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result=shift });
+    $timers[0]->();
+    is_deeply($result, [], 'provider deadline returns neutral without waiting for the optional-resource retry');
+    is($released || 0, 0, 'provider deadline retains the running reader artifact');
+    $finish->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'reaped', valid=>0});
+    is($starts, 1, 'a late failed reader does not trigger a retry after the deadline');
+    is($released, 1, 'late reader reap proof releases the artifact once');
+}
+{
+    no warnings 'redefine';
     my (@timers, $acquired, $released, $result, $started);
     local *Slim::Utils::Timers::setTimer = sub { push @timers, $_[2] };
     local *Slim::Utils::Timers::killTimers = sub {};
