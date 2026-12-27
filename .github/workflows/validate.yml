@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: chrober/lms-guidance-listenbrainz
-          ref: f4d850073495a2ca1ec75e151fd2a2e6b46c8604
+          ref: 0e34f3378386dcd6e67e26ccfc70dd8c032bc30b
           path: integration/lyrion-listenbrainz
       - uses: actions/checkout@v7
         with:
@@ -73,7 +73,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: chrober/lms-guidance-lastfm
-          ref: ceb5ee5752e79eb83ad1846d3e7c171fd4ef3c74
+          ref: 087838197c0e4ac4cac0bc1f05c9b81e507cc35b
           path: integration/lyrion-lastfm
       - uses: actions/checkout@v7
         with:
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: chrober/lms-guidance-library-signals
-          ref: a91952df3d4f6f4a731fd4e307892461dc8d9990
+          ref: c91187b4dd90db04e9a5c3928f88a752b92e70ee
           path: integration/lyrion-library-signals
       - uses: dtolnay/rust-toolchain@1.97.1
       - name: Install host test dependencies
