@@ -407,7 +407,7 @@ SKIP: {
     my $binary = $ENV{BLISS_LAB_V3_LIBRARY_SIGNALS};
     my $provider_root = $ENV{BLISS_LAB_V3_LIBRARY_SIGNALS_LYRION};
     my $persist = $ENV{BLISS_LAB_V3_PERSIST_DB};
-    skip 'set the real mixer, Library Signals provider and synthetic persist database', 8
+    skip 'set the real mixer, Library Signals provider and synthetic persist database', 10
         unless $endpoint && $binary && $provider_root && $persist;
     require HTTP::Tiny;
     require "$provider_root/LibrarySignals/Provider.pm";
@@ -431,6 +431,15 @@ SKIP: {
         shift; Plugins::LibrarySignals::Provider::guidance_provider_native_spi_config_v1(@_);
     };
     my $provider = {provider_id=>'library-signals', module=>'TestRealLibrarySignals', available=>1, descriptor=>$descriptor};
+    local *Plugins::BlissGuidance::Discovery::discover = sub { {providers=>[$provider]} };
+    local *Plugins::BlissGuidance::Policy::resolve = sub { {valid=>1, enabled=>1, effective=>{
+        playcount_influence=>-80, last_played_influence=>-40, library_age_influence=>30}} };
+    local $TestPrefs::values{'plugin.blissmixerlab'}{guidance_provider_state} = {
+        schema_version=>1, providers=>{'library-signals'=>{enabled=>1}}};
+    my $contexts = Plugins::BlissMixerLab::Plugin::_genericGuidanceContexts();
+    is(scalar(@$contexts), 1, 'real Library Signals descriptor enters generic provider discovery');
+    ok(Plugins::BlissMixerLab::Plugin::_genericContainsProvider($contexts, $provider),
+        'real Library Signals generic scoring replaces its legacy adapter');
     my @candidates = (TestTrack->new('unmatched',12,'Artist','Unmatched'),
         TestTrack->new('track-match',1,'Artist','Matched'));
     local *Slim::Utils::Timers::setTimer = sub {};
@@ -447,15 +456,8 @@ SKIP: {
         $done->($native_result || {valid=>0});
     };
     my $profiles;
-    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{provider=>$provider,
-        resolved=>{valid=>1, enabled=>1, effective=>{playcount_influence=>-80,
-            last_played_influence=>-40, library_age_influence=>30}},
-        policies=>[{channel=>'playcount', policy=>'bounded_influence', weight=>-0.8},
-            {channel=>'last_played', policy=>'bounded_influence', weight=>-0.4},
-            {channel=>'library_age', policy=>'bounded_influence', weight=>0.3}],
-        scoring_options=>{playcount=>{combination=>'bounded_family'}, last_played=>{combination=>'bounded_family'},
-            library_age=>{combination=>'independent'}},
-    }], [], \@candidates, {}, sub { 1 }, sub { $profiles = shift });
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, $contexts, [], \@candidates,
+        {bounded_signal_families_v1=>1}, sub { 1 }, sub { $profiles = shift });
     my $entry = $profiles && @$profiles ? $profiles->[0]{by_candidate}{'track-match'} : undef;
     ok($entry && $entry->{weight} > 1, 'real Library Signals affects generic selection from the frozen cohort');
     my ($count) = $entry ? grep { $_->{channel} eq 'playcount' } @{$entry->{contributions}} : ();
