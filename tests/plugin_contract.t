@@ -1443,6 +1443,43 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
 {
     local $TestLog::DEBUG_ENABLED = 1;
     local @TestLog::DEBUG_LINES;
+    my $history = {active=>1, playcount_influence=>-80, last_played_influence=>0, library_age_influence=>0,
+        known_playcount=>2, by_url=>{
+            'unmatched'=>{playcount=>8, playcount_weight=>0.5, combined_weight=>0.5},
+            'track-match'=>{playcount=>1, playcount_weight=>2, combined_weight=>2},
+        }};
+    my $generic = {provider_id=>'third-party-history', history_report=>$history, by_candidate=>{
+        'unmatched'=>{weight=>0.5, contributions=>[]}, 'track-match'=>{weight=>2, contributions=>[]},
+    }};
+    my $legacy = Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, -80, undef, 0, sub {0.5}, undef, 0,
+        'static weights', $history, 0, 1, undef, []);
+    my @legacy_debug = @TestLog::DEBUG_LINES;
+    @TestLog::DEBUG_LINES = ();
+    my $generic_selected = Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, 0, undef, 0, sub {0.5}, undef, 0,
+        'static weights', undef, 0, 0, undef, [$generic]);
+    is_deeply($generic_selected, $legacy, 'generic listening-history selection preserves the existing choice');
+    is_deeply(\@TestLog::DEBUG_LINES, \@legacy_debug,
+        'generic listening-history presentation preserves the existing debug message bodies without double scoring');
+    $history->{active} = 0;
+    $_->{weight} = 2 for values %{$generic->{by_candidate}};
+    $history->{by_url}{$_}{combined_weight} = 2 for keys %{$history->{by_url}};
+    @TestLog::DEBUG_LINES = ();
+    Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, -80, undef, 0, sub {0.5}, undef, 0,
+        'static weights', $history, 0, 1, undef, []);
+    @legacy_debug = @TestLog::DEBUG_LINES;
+    @TestLog::DEBUG_LINES = ();
+    Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
+        \@lastfm_track_candidates, 1, 0, undef, 0, sub {0.5}, undef, 0,
+        'static weights', undef, 0, 0, undef, [$generic]);
+    is_deeply(\@TestLog::DEBUG_LINES, \@legacy_debug,
+        'constant history adjustments remain neutral and keep the existing diagnostics');
+}
+{
+    local $TestLog::DEBUG_ENABLED = 1;
+    local @TestLog::DEBUG_LINES;
     my $library_profile = {active=>1, by_url=>{
         'track-match'=>{playcount=>1, playcount_weight=>2, combined_weight=>2},
         'unmatched'=>{playcount=>5, playcount_weight=>1, combined_weight=>1},
