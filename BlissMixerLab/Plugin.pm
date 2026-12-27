@@ -3078,6 +3078,15 @@ sub _selectWeightedCandidates {
         $lastfmTarget, $random, $lastfmTracks, $trackGuidance, $strategy,
         $localSignals, $artistInfluence, $providerSignals, $listenbrainzProfile, $genericProfiles) = @_;
     $genericProfiles = [] unless ref($genericProfiles) eq 'ARRAY';
+    my $historyProfile;
+    unless ($localSignals) {
+        ($historyProfile) = grep { ref($_) eq 'HASH' && ref($_->{history_report}) eq 'HASH' } @$genericProfiles;
+        if ($historyProfile) {
+            $localSignals = {%{$historyProfile->{history_report}}, presentation_only=>1};
+            $playCountInfluence = $localSignals->{playcount_influence} || 0;
+            $providerSignals = 1;
+        }
+    }
     my @similarityReports = map { $_->{similarity_report} }
         grep { ref($_) eq 'HASH' && ref($_->{similarity_report}) eq 'HASH' } @$genericProfiles;
     $trackGuidance ||= 0;
@@ -3098,7 +3107,9 @@ sub _selectWeightedCandidates {
             next unless ref($profile) eq 'HASH' && ref($profile->{by_candidate}) eq 'HASH';
             my $candidate = $profile->{by_candidate}{$url};
             next unless ref($candidate) eq 'HASH' && defined($candidate->{weight});
-            $weight *= $candidate->{weight};
+            my $isHistory = $historyProfile && refaddr($profile) == refaddr($historyProfile);
+            $weight *= $candidate->{weight} unless $isHistory && !$localSignals->{active};
+            next if $isHistory;
             push @{$entry->{generic_guidance}}, {provider_id=>$profile->{provider_id},
                 presentation=>$profile->{presentation}, similarity_report=>$profile->{similarity_report}, %$candidate};
         }
@@ -3141,7 +3152,7 @@ sub _selectWeightedCandidates {
                 $entry->{$field} = $signals->{$field}
                     if exists $signals->{$field};
             }
-            $weight *= $signals->{combined_weight} || 1;
+            $weight *= $signals->{combined_weight} || 1 unless $localSignals->{presentation_only};
         }
         return $weight;
     } : undef;
@@ -3182,6 +3193,7 @@ sub _selectWeightedCandidates {
         );
         for my $profile (@$genericProfiles) {
             next unless ref($profile) eq 'HASH' && ref($profile->{by_candidate}) eq 'HASH';
+            next if $historyProfile && refaddr($profile) == refaddr($historyProfile);
             next if $profile->{similarity_report};
             my $id = $profile->{provider_id} || 'provider';
             $id =~ s/[^A-Za-z0-9._-]/_/g;
