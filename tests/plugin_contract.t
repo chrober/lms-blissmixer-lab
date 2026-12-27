@@ -1492,6 +1492,10 @@ is_deeply(Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
     ok(scalar(grep { /Diagnostics:.*playcount=2\.000.*Last\.fm-artist=3\.162.*ListenBrainz-artist=6\.310/ } @TestLog::DEBUG_LINES),
         'the existing diagnostics show each provider factor in the combined selection');
 }
+ok(!Plugins::BlissMixerLab::Plugin::_genericGuidanceNeedsFamilyCapabilities([{scoring_options=>{rating=>{combination=>'independent'}}}]),
+    'independent guidance does not request family capabilities');
+ok(Plugins::BlissMixerLab::Plugin::_genericGuidanceNeedsFamilyCapabilities([{scoring_options=>{history=>{combination=>'bounded_family'}}}]),
+    'provider-declared bounded families trigger native capability discovery');
 my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     'track-match'=>{weight=>8, contributions=>[{channel=>'rating', contribution=>0.9,
         explanations=>[{message_key=>'rating.observed', parameters=>{stars=>4}}]}]},

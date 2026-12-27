@@ -2051,9 +2051,20 @@ sub _dstmMix {
                             };
                             my $with_generic = sub {
                                 my ($localSignals, $listenbrainzProfile) = @_;
-                                _runGenericGuidance($port, $genericContexts, \@seedsToUse, \@trackObjs,
-                                    Plugins::BlissMixerLab::GuidanceProviderAdapter::trusted_context_from_mix_request($jsonData),
-                                    $still_current, sub { $finish_selection->($localSignals, $listenbrainzProfile, $_[0]) });
+                                my $trusted = Plugins::BlissMixerLab::GuidanceProviderAdapter::trusted_context_from_mix_request($jsonData);
+                                my $run = sub {
+                                    my $capabilities = shift;
+                                    $trusted->{bounded_signal_families_v1} = $capabilities->{bounded_signal_families_v1} ? 1 : 0
+                                        if ref($capabilities) eq 'HASH';
+                                    _runGenericGuidance($port, $genericContexts, \@seedsToUse, \@trackObjs,
+                                        $trusted, $still_current,
+                                        sub { $finish_selection->($localSignals, $listenbrainzProfile, $_[0]) });
+                                };
+                                if (_genericGuidanceNeedsFamilyCapabilities($genericContexts)) {
+                                    _guidanceHostCapabilitiesAsync($port, $run);
+                                } else {
+                                    $run->({});
+                                }
                             };
                             my $complete_selection = sub {
                                 my $localSignals = shift;
@@ -2864,6 +2875,18 @@ sub _hasActiveGenericGuidance {
     my $contexts = shift;
     return 0 unless ref($contexts) eq 'ARRAY';
     return scalar grep { ref($_) eq 'HASH' && ($_->{mode} || '') ne 'observe' } @$contexts;
+}
+
+sub _genericGuidanceNeedsFamilyCapabilities {
+    my $contexts = shift;
+    return 0 unless ref($contexts) eq 'ARRAY';
+    for my $context (@$contexts) {
+        next unless ref($context) eq 'HASH' && ref($context->{scoring_options}) eq 'HASH';
+        for my $options (values %{$context->{scoring_options}}) {
+            return 1 if ref($options) eq 'HASH' && ($options->{combination} || '') eq 'bounded_family';
+        }
+    }
+    return 0;
 }
 
 sub _genericGuidanceContexts {
