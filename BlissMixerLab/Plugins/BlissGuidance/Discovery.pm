@@ -44,6 +44,22 @@ sub discover {
         }
     }
 
+    # Native IDs address sessions, private launch settings and diagnostics.
+    my %by_native_id;
+    for my $entry (@entries) {
+        next unless $entry->{available};
+        my $native_id = $entry->{descriptor}{native_spi}{provider_id} || next;
+        push @{$by_native_id{$native_id}}, $entry;
+    }
+    for my $native_id (keys %by_native_id) {
+        my $matches = $by_native_id{$native_id};
+        next unless @$matches > 1;
+        for my $entry (@$matches) {
+            $entry->{available} = 0;
+            $entry->{diagnostic} = "duplicate native provider ID '$native_id'";
+        }
+    }
+
     @entries = sort {
         ($a->{provider_id} || '~') cmp ($b->{provider_id} || '~')
             || $a->{module} cmp $b->{module}
