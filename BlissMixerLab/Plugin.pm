@@ -2220,6 +2220,7 @@ sub _runGenericGuidance {
         $log->warn('Cannot prepare generic guidance: incomplete or ambiguous track identities');
         $callback->([]); return;
     }
+    my $as_of = int(time());
     my @ids = map { $_->{candidate_id} } @{$job->{candidates}};
     Plugins::BlissMixerLab::GenericGuidanceRunner::run($contexts, \@ids, {
         is_current=>$still_current,
@@ -2230,7 +2231,7 @@ sub _runGenericGuidance {
             my $metadata = ref($presentation) eq 'HASH' ? $presentation->{listening_history_logging} : undef;
             return unless ref($metadata) eq 'HASH';
             return Plugins::BlissMixerLab::GuidanceProviderAdapter::profile_from_generic_history(
-                $metadata, $tracks, $context->{resolved}{effective}, $result, int(time()));
+                $metadata, $tracks, $context->{resolved}{effective}, $result, $as_of);
         },
         start_deadline=>sub {
             my ($timeout, $context) = @_;
@@ -2249,18 +2250,23 @@ sub _runGenericGuidance {
             my ($context, $done, $is_live) = @_;
             my $provider = $context->{provider};
             my $effective = $context->{resolved}{effective} || {};
+            my $native_budget = Plugins::BlissMixerLab::GenericGuidanceRunner::native_deadline_ms($context);
+            my $host_budget = Plugins::BlissMixerLab::GenericGuidanceRunner::deadline_ms($context);
+            $native_budget = $host_budget if defined($native_budget) && $native_budget > $host_budget;
+            my %realtime = defined($native_budget) ? (realtime_budget_ms=>$native_budget) : ();
             my $id = $provider->{provider_id} || 'provider';
             $id =~ s/[^A-Za-z0-9._-]/_/g;
             my $environment = eval { Plugins::BlissGuidance::Discovery::process_environment($provider, $effective,
-                {%$trusted, %{Plugins::BlissMixerLab::GuidanceProviderAdapter::provider_job_context($job, $context->{policies})}}) };
+                {%$trusted, %realtime, as_of_unix_seconds=>$as_of,
+                    %{Plugins::BlissMixerLab::GuidanceProviderAdapter::provider_job_context($job, $context->{policies})}}) };
             if ($@ || ref($environment) ne 'HASH') {
                 $log->warn("Guidance provider $id has an invalid process environment");
                 $done->({valid=>0}); return;
             }
             my $received = 0;
-            my ($registered_lease, $lease_id);
+            my ($registered_lease, $lease_id, $freshness_lease);
             Plugins::BlissGuidance::Discovery::acquire_artifacts($provider, $effective,
-                {%$trusted, source_tracks=>$seeds,
+                {%$trusted, %realtime, as_of_unix_seconds=>$as_of, source_tracks=>$seeds,
                     %{Plugins::BlissMixerLab::GuidanceProviderAdapter::provider_job_context($job, $context->{policies})}}, sub {
                     return if $received++;
                     my $acquisition = shift;
@@ -2287,9 +2293,16 @@ sub _runGenericGuidance {
                         $seeds, $tracks, $provider, $context->{resolved}, {
                             job_context=>$job, selected_channels=>$context->{policies},
                             observe=>($context->{mode} || '') eq 'observe' ? 1 : 0,
-                            trusted_context=>{%$trusted, as_of_unix_seconds=>int(time()),
+                            trusted_context=>{%$trusted, %realtime, as_of_unix_seconds=>$as_of,
                                 provider_artifacts=>$acquisition->{artifacts},
                                 (defined($artifact_lease) ? (provider_artifact_lease_v1=>$artifact_lease) : ()),
+                                register_freshness_lease_v1=>sub {
+                                    my $lease = shift;
+                                    die 'invalid or duplicate freshness lease' if $freshness_lease || ref($lease) ne 'HASH'
+                                        || !ref($lease->{guard}) || ref($lease->{is_current}) ne 'CODE';
+                                    $freshness_lease = $lease;
+                                    return 1;
+                                },
                                 register_resource_lease_v1=>sub {
                                     die 'duplicate resource lease registration' if $registered_lease;
                                     $registered_lease = shift;
@@ -2297,6 +2310,8 @@ sub _runGenericGuidance {
                                 }},
                             native_config=>sub {
                                 my $config = Plugins::BlissGuidance::Discovery::native_spi_config(@_);
+                                die 'guidance source changed before scoring'
+                                    if $freshness_lease && !eval { $freshness_lease->{is_current}->() };
                                 die 'provider artifact lease was not registered' if $artifact_lease && !$registered_lease;
                                 if ($registered_lease || grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
                                         && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ }
@@ -2313,12 +2328,16 @@ sub _runGenericGuidance {
                                 return $config;
                             },
                             score_batch_async=>sub { my ($config, $request, $complete) = @_;
+                                $request->{deadline_ms} = $native_budget if defined $native_budget;
                                 my $complete_with_lease = sub {
                                     my $result = shift;
                                     if ($lease_id && ref($result) eq 'HASH'
                                             && ($result->{response_version} || '') eq 'guidance_host_response_v1') {
                                         $resourceLeases->settle($lease_id, $result->{reader_lifecycle_v1});
                                     }
+                                    $result = {%$result, valid=>0, diagnostic=>'guidance source changed during scoring'}
+                                        if ref($result) eq 'HASH' && $freshness_lease
+                                            && !eval { $freshness_lease->{is_current}->() };
                                     $complete->($result);
                                 };
                                 if (keys %$environment) {

@@ -16,6 +16,18 @@ sub deadline_ms {
     return 0 + $budget;
 }
 
+sub native_deadline_ms {
+    my $context = shift;
+    my $provider = ref($context) eq 'HASH' ? $context->{provider} : undef;
+    my $descriptor = ref($provider) eq 'HASH' ? $provider->{descriptor} : undef;
+    my $native = ref($descriptor) eq 'HASH' ? $descriptor->{native_spi} : undef;
+    my $budget = ref($native) eq 'HASH' ? $native->{realtime_score_deadline_ms} : undef;
+    return unless defined($budget) && !ref($budget) && $budget =~ /\A[0-9]+\z/ && $budget =~ /[1-9]/;
+    $budget =~ s/\A0+//;
+    return 15000 if length($budget) > 5 || $budget > 15000;
+    return 0 + $budget;
+}
+
 sub run {
     my ($contexts, $candidate_ids, $ops, $callback) = @_;
     $contexts = [] unless ref($contexts) eq 'ARRAY';

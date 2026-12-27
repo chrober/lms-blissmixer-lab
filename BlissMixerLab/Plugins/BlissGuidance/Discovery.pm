@@ -283,6 +283,11 @@ sub _validate_descriptor {
     }
     my $native = $descriptor->{native_spi};
     return 'native_spi is not an object' unless ref($native) eq 'HASH';
+    if (exists $native->{realtime_score_deadline_ms}) {
+        my $budget = $native->{realtime_score_deadline_ms};
+        return 'native real-time score deadline is invalid' unless defined($budget) && !ref($budget)
+            && $budget =~ /\A[0-9]+\z/ && $budget =~ /[1-9]/;
+    }
     if (exists $native->{host_budget_ms}) {
         my $budget = $native->{host_budget_ms};
         return 'native host budget is invalid' unless defined($budget) && !ref($budget)

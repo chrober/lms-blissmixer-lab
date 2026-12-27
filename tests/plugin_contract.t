@@ -407,7 +407,7 @@ SKIP: {
     my $binary = $ENV{BLISS_LAB_V3_LIBRARY_SIGNALS};
     my $provider_root = $ENV{BLISS_LAB_V3_LIBRARY_SIGNALS_LYRION};
     my $persist = $ENV{BLISS_LAB_V3_PERSIST_DB};
-    skip 'set the real mixer, Library Signals provider and synthetic persist database', 7
+    skip 'set the real mixer, Library Signals provider and synthetic persist database', 8
         unless $endpoint && $binary && $provider_root && $persist;
     require HTTP::Tiny;
     require "$provider_root/LibrarySignals/Provider.pm";
@@ -472,6 +472,9 @@ SKIP: {
     cmp_ok(abs(($entry->{weight} || 0) - ($legacy->{by_url}{'track-match'}{combined_weight} || 0)), '<', 1e-8,
         'generic Library Signals weight matches the existing Lab adapter');
     is($legacy->{by_url}{'track-match'}{added}, 1790000000, 'legacy presentation retains the original added date');
+    my $history = $profiles && @$profiles ? $profiles->[0]{history_report} : undef;
+    is($history && $history->{by_url}{'track-match'}{playcount}, 1,
+        'provider-owned history presentation maps the real native observation');
     ok($existed_during_read, 'identity artifact remains available during the native read');
     ok($artifact_path && !-e $artifact_path, 'identity artifact is released after native reader completion');
 }
@@ -1546,6 +1549,51 @@ my $generic_profile = {provider_id=>'third-party', by_candidate=>{
     $finish->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'reaped', valid=>1, signals=>[]});
     is($released, 1, 'late reader reap proof releases the snapshot');
     is(scalar(@$results), 1, 'late response does not trigger a second selection');
+}
+{
+    no warnings 'redefine';
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    my ($budget, $deadline, $result);
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        $budget = $_[2]{realtime_budget_ms};
+        return {id=>'third-party-native', spi_version=>3};
+    };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        $deadline = $_[2]{deadline_ms}; $_[5]->({valid=>1, v3_signals=>[]});
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{native_spi=>{realtime_score_deadline_ms=>500}, controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result=shift });
+    is($budget, 500, 'generic provider receives its declared real-time preparation budget');
+    is($deadline, 500, 'generic native score request honors the same real-time budget');
+}
+{
+    no warnings 'redefine';
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    my ($fresh, $started, $result) = (1, 0);
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        $_[2]{register_freshness_lease_v1}->({guard=>{}, is_current=>sub { $fresh }});
+        return {id=>'third-party-native', spi_version=>3};
+    };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync = sub {
+        $started++; $fresh=0; $_[5]->({valid=>1, v3_signals=>[{candidate_id=>'track-match', channel=>'rating', scope=>'global', score=>1, confidence=>1}]});
+    };
+    my $context = {provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}]};
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [$context], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result=shift });
+    is($started, 1, 'freshness-guarded native scoring can start while its source is current');
+    is_deeply($result, [], 'signals are discarded if the guarded source changes during scoring');
+    $result=undef;
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [$context], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result=shift });
+    is($started, 1, 'an already-stale freshness guard prevents another native reader from starting');
+    is_deeply($result, [], 'an already-stale provider remains neutral');
 }
 {
     no warnings 'redefine';

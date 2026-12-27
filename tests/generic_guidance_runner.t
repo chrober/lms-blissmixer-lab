@@ -24,6 +24,13 @@ is($budget->({provider=>{descriptor=>{
 is($budget->({provider=>{descriptor=>{
     native_spi=>{host_budget_ms=>'000010'}}}}), 10,
     'leading zeroes do not turn a small requested budget into the maximum');
+my $native_deadline = Plugins::BlissMixerLab::GenericGuidanceRunner->can('native_deadline_ms') || sub { undef };
+is($native_deadline->({provider=>{descriptor=>{native_spi=>{realtime_score_deadline_ms=>500}}}}), 500,
+    'provider-declared real-time native score budget is available to the host');
+ok(!defined($native_deadline->({provider=>{descriptor=>{native_spi=>{realtime_score_deadline_ms=>0}}}})),
+    'zero cannot disable the native deadline');
+is($native_deadline->({provider=>{descriptor=>{native_spi=>{realtime_score_deadline_ms=>999999}}}}), 15000,
+    'real-time native deadlines are bounded by the host');
 
 my @contexts = map { {provider=>{provider_id=>$_}, resolved=>{effective=>{}},
     policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.5}]} } qw(first failing second);
