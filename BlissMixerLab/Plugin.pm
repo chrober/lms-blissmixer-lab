@@ -2438,6 +2438,16 @@ sub _dispatchGuidanceDiagnostics {
     return 1;
 }
 
+sub _guidanceJsonCompatible {
+    my $value = shift;
+    return $value ? JSON::XS::true : JSON::XS::false
+        if blessed($value) && blessed($value) eq 'JSON::PP::Boolean';
+    return [map { _guidanceJsonCompatible($_) } @$value] if ref($value) eq 'ARRAY';
+    return {map { $_ => _guidanceJsonCompatible($value->{$_}) } keys %$value}
+        if ref($value) eq 'HASH';
+    return $value;
+}
+
 sub _guidanceHostPayload {
     my ($config, $request, $policy, $provider) = @_;
     $config = {} unless ref($config) eq 'HASH';
@@ -2468,7 +2478,7 @@ sub _guidanceHostPayload {
                 && $wirePolicy{$_->{key}} != 0
         } @$controls];
     }
-    return {
+    return _guidanceJsonCompatible({
         request_version => 'guidance_host_request_v1',
         job_id => $request->{job_id} || 'blissmixerlab',
         request_id => $request->{request_id} || 'dstm-candidate-pool',
@@ -2489,7 +2499,7 @@ sub _guidanceHostPayload {
             right_anchor_id => undef, context_track_ids => [],
         },
         candidates => ref($request->{candidates}) eq 'ARRAY' ? $request->{candidates} : [],
-    };
+    });
 }
 
 sub _selectViaNativeLastFm {

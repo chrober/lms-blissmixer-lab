@@ -2718,6 +2718,11 @@ my $v3_guidance_payload = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload(
     {}, { rating_influence => 70 },
     { descriptor => { controls => [{key=>'rating_influence', guidance_channel=>'personal_rating'}] } },
 );
+my $foreign_boolean_payload = Plugins::BlissMixerLab::Plugin::_guidanceHostPayload(
+    {spi_version=>3, options=>{nested=>[JSON::PP::true, JSON::PP::false]}}, {}, {}, {});
+my $foreign_boolean_json = eval { JSON::XS->new->encode($foreign_boolean_payload) };
+ok(defined($foreign_boolean_json), 'provider JSON::PP booleans serialize through the Lab JSON::XS transport');
+like($foreign_boolean_json || '', qr/"nested":\[true,false\]/, 'nested boolean values retain their JSON type');
 is_deeply($v3_guidance_payload->{policy}{selected_channels},
     [{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.7}],
     'Lab derives v3 channel choices from resolved host settings and provider metadata');
