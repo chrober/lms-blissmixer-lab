@@ -4,6 +4,8 @@ use warnings;
 use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
 use File::Spec;
 use File::Temp ();
+use Digest::SHA qw(sha256_hex);
+use IO::Handle ();
 use JSON::PP ();
 
 my $MAX_REQUEST = 2 * 1024 * 1024;
@@ -29,7 +31,19 @@ sub start {
     sysopen(my $fh, $request, O_WRONLY | O_CREAT | O_EXCL, 0600) or die 'Cannot create private guidance request';
     binmode $fh, ':raw';
     print {$fh} $bytes or die 'Cannot write private guidance request';
+    $fh->sync or die 'Cannot sync private guidance request' if $args{before_spawn};
     close $fh or die 'Cannot close private guidance request';
+    if ($args{before_spawn}) {
+        die 'Invalid guidance preparation callback' unless ref($args{before_spawn}) eq 'CODE';
+        if ($^O ne 'MSWin32') {
+            sysopen(my $dir_fh, $directory, 0) or die 'Cannot open private guidance directory';
+            $dir_fh->sync or die 'Cannot sync private guidance directory';
+            close $dir_fh or die 'Cannot close private guidance directory';
+        }
+        $args{before_spawn}->({directory=>$directory, request_path=>$request,
+            stdout_path=>$stdout, request_sha256=>sha256_hex($bytes)})
+            or die 'Cannot persist the guidance lease';
+    }
     my $spawn = $args{spawn} || sub {
         require Plugins::BlissLibrary::Worker;
         return Plugins::BlissLibrary::Worker->start(@_);
@@ -39,7 +53,8 @@ sub start {
     {
         local %ENV = (%ENV, %$environment);
         $worker = $spawn->(command=>[$args{program}, '--guidance-request', $request],
-            stdout_path=>$stdout, stderr_path=>$stderr);
+            stdout_path=>$stdout, stderr_path=>$stderr,
+            lock_stdout=>($args{retain_files} && $^O ne 'MSWin32' ? 1 : 0));
     }
     die 'Guidance worker did not start' unless ref($worker);
     return bless {worker=>$worker, directory=>$directory, request=>$request, stdout=>$stdout, stderr=>$stderr,

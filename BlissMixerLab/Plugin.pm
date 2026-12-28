@@ -52,6 +52,8 @@ use Plugins::BlissGuidance::Discovery;
 use Plugins::BlissGuidance::Policy;
 use Plugins::BlissGuidance::Presentation;
 use Plugins::BlissGuidance::ResourceLease;
+use Plugins::BlissGuidance::LeaseJournal;
+use Plugins::BlissMixerLab::GuidanceLeaseRecovery;
 
 use constant DEF_NUM_DSTM_TRACKS => 5;
 use constant NUM_FOREST_SEED_TRACKS => 10;
@@ -355,7 +357,46 @@ sub initPlugin {
     }
 
     $initialized = 1;
+    my $generation = $dstm_generation;
+    Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 10, sub {
+        return unless $initialized && $generation == $dstm_generation;
+        _recoverGuidanceLeases($generation, 5);
+    });
     return $initialized;
+}
+
+sub _recoverGuidanceLeases {
+    my ($generation, $remaining) = @_;
+    my $root = Slim::Utils::Prefs::preferences('server')->get('cachedir');
+    return unless defined($root) && !ref($root) && -d $root && !-l $root;
+    opendir(my $dh, $root) or return;
+    my @dirs = map { File::Spec->catdir($root, $_) }
+        grep { /\Abliss-guidance-[A-Za-z0-9_]+\z/ } readdir($dh);
+    closedir $dh;
+    @dirs = grep { -d File::Spec->catdir($_, 'leases') && !-l $_ } @dirs;
+    return unless @dirs;
+    my $discovery = eval { Plugins::BlissGuidance::Discovery::discover() };
+    my $providers = ref($discovery) eq 'HASH' && ref($discovery->{providers}) eq 'ARRAY'
+        ? $discovery->{providers} : [];
+    my $resolve = sub {
+        my ($public, $native, $resources, $artifacts) = @_;
+        my @matches = grep { $_->{available} && ($_->{provider_id} || '') eq $public
+            && (($_->{descriptor}{native_spi} || {})->{provider_id} || '') eq $native } @$providers;
+        return unless @matches == 1;
+        return Plugins::BlissGuidance::Discovery::recover_lease($matches[0], $resources, $artifacts);
+    };
+    my $pending = 0;
+    for my $dir (@dirs) {
+        my $ok = eval { Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover($dir, $resolve) };
+        if ($ok) { $log->info('Recovered a completed native guidance lease') }
+        else { $pending++ }
+    }
+    if ($pending && $remaining > 0) {
+        Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 10, sub {
+            return unless $initialized && $generation == $dstm_generation;
+            _recoverGuidanceLeases($generation, $remaining - 1);
+        });
+    }
 }
 
 sub postinitPlugin {
@@ -2225,12 +2266,26 @@ sub _scoreGuidanceThroughOneShotAsync {
     if (($lease_id || $immutable) && !$resourceLeases->matches($lease_id, $resources, $config->{artifacts})) {
         return $cb->({valid=>0, signals=>[], diagnostic=>'immutable resource lease lifecycle is not yet supported'});
     }
+    my $journal;
+    my $payload = _guidanceHostPayload($config, $request, $policy, $provider);
     my $job = eval {
         my $cache_dir = Slim::Utils::Prefs::preferences('server')->get('cachedir');
         Plugins::BlissMixerLab::GuidanceOneShot->start(
             work_dir=>$cache_dir, program=>$mixerBinary, environment=>$environment,
             retain_files=>($lease_id ? 1 : 0),
-            request=>_guidanceHostPayload($config, $request, $policy, $provider));
+            ($lease_id ? (before_spawn=>sub {
+                my $created = shift;
+                my $root = File::Spec->catdir($created->{directory}, 'leases');
+                mkdir($root, 0700) or die 'Cannot create private guidance lease journal';
+                $journal = Plugins::BlissGuidance::LeaseJournal->new($root) or return 0;
+                return $journal->create('lease', {
+                    provider_id=>$provider->{provider_id}, native_provider_id=>$payload->{provider}{provider_id},
+                    resources=>$resources, artifacts=>$config->{artifacts},
+                    binding=>{job_id=>$payload->{job_id}, provider_id=>$payload->{provider}{provider_id},
+                        request_sha256=>$created->{request_sha256}},
+                });
+            }) : ()),
+            request=>$payload);
     };
     return $cb->({valid=>0, signals=>[], diagnostic=>'could not start isolated guidance worker'}) unless $job;
     # Keep polling even if the caller's deadline expires: a late native
@@ -2250,7 +2305,9 @@ sub _scoreGuidanceThroughOneShotAsync {
         # A retained response may be the only durable evidence of reader
         # completion. Remove it only after the lease has actually settled.
         if ($lease_id && !$resourceLeases->matches($lease_id, $resources, $config->{artifacts})) {
-            $log->warn('Could not remove settled native guidance worker files') unless $job->cleanup;
+            my $root = File::Spec->catdir($job->{directory}, 'leases');
+            my $removed = $journal && $journal->remove('lease') && rmdir($root) && $job->cleanup;
+            $log->warn('Could not remove settled native guidance worker files') unless $removed;
         }
     };
     Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 0.01, $poll);

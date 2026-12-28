@@ -47,14 +47,24 @@ my $result = $job->poll;
 is($result->{state}, 'completed', 'reads completed native response');
 is($result->{response}{reader_lifecycle_v1}, 'reaped', 'preserves reader lifecycle proof');
 ok(!-e $request_file, 'removes request only after worker completion');
-my $retained_request;
+my ($retained_request, $retained_worker_args, $prepared_before_spawn);
 my $retained = Plugins::BlissMixerLab::GuidanceOneShot->start(
     work_dir=>$parent, program=>'trusted-mixer', request=>{job_id=>'retained'},
-    retain_files=>1, spawn=>sub {
+    retain_files=>1, before_spawn=>sub {
+        my ($context) = @_;
+        $prepared_before_spawn = $context;
+        return 1;
+    }, spawn=>sub {
         my %args = @_;
+        die 'must prepare before launch' unless $prepared_before_spawn;
+        $retained_worker_args = \%args;
         $retained_request = $args{command}[2];
         return LocalWorker->new(\%args);
     });
+ok($prepared_before_spawn && -f $prepared_before_spawn->{request_path},
+    'durable lease can be journalled before the worker starts');
+is($retained_worker_args->{lock_stdout}, ($^O eq 'MSWin32' ? 0 : 1),
+    'leased worker requests an inherited output lock where supported');
 $retained->poll;
 is($retained->poll->{state}, 'completed', 'leased worker completes normally');
 ok(-f $retained_request, 'leased request and proof remain until explicitly settled');

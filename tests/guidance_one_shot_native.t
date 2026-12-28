@@ -6,8 +6,10 @@ use File::Spec;
 use FindBin;
 use Time::HiRes ();
 use JSON::PP ();
-use lib "$FindBin::Bin/..", "$FindBin::Bin/../BlissMixerLab/SharedInventory/lib";
+use lib "$FindBin::Bin/..", "$FindBin::Bin/../BlissMixerLab/SharedInventory/lib",
+    "$FindBin::Bin/../BlissMixerLab";
 use Plugins::BlissMixerLab::GuidanceOneShot;
+use Plugins::BlissMixerLab::GuidanceLeaseRecovery;
 
 my $mixer = $ENV{BLISS_LAB_V3_MIXER};
 my $python = $ENV{BLISS_LAB_V3_PYTHON};
@@ -46,4 +48,33 @@ is($result->{state}, 'completed', 'failed provider returns a complete native res
 ok(!$result->{response}{valid}, 'provider cannot succeed with the wrong private value');
 is($result->{response}{reader_lifecycle_v1}, 'reaped', 'failed provider reader is still reaped');
 unlike(JSON::PP::encode_json($result->{response}), qr/wrong-value/, 'failed request does not reveal the private value');
+my $leased_job = Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$directory, program=>$mixer,
+    request=>$request, retain_files=>1,
+    before_spawn=>sub {
+        my $ctx = shift;
+        mkdir "$ctx->{directory}/leases" or die $!;
+        my $journal = Plugins::BlissGuidance::LeaseJournal->new("$ctx->{directory}/leases");
+        return $journal->create('lease', {provider_id=>'third-party',native_provider_id=>'third-party-native',
+            resources=>[],artifacts=>[],binding=>{job_id=>'job',provider_id=>'third-party-native',
+            request_sha256=>$ctx->{request_sha256}}});
+    },
+    environment=>{BLISS_TEST_EXPECT_SECRET=>'1', BLISS_TEST_PRIVATE_VALUE=>'private-value'});
+$limit = Time::HiRes::time() + 15;
+while (Time::HiRes::time() < $limit) {
+    $result = $leased_job->poll;
+    last unless ($result->{state} || '') eq 'running';
+    Time::HiRes::sleep(0.05);
+}
+is($result->{response}{reader_lifecycle_v1}, 'reaped', 'leased native reader produces reap proof');
+ok(-f $leased_job->{request} && -f $leased_job->{stdout}, 'leased request and proof remain after process exit');
+my $released = 0;
+if ($^O eq 'MSWin32') {
+    ok(!Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover($leased_job->{directory}, sub {}),
+        'recovery fails closed without the Unix output lock');
+} else {
+    ok(Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover($leased_job->{directory}, sub {
+        return {durable=>1,guard=>{},resources=>[],artifacts=>[],release=>sub {$released++}};
+    }), 'real native result can be reconciled after its process exits');
+    is($released,1,'real native recovery invokes provider-owned release');
+}
 done_testing();

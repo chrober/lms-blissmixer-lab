@@ -1,7 +1,7 @@
 package Plugins::BlissLibrary::Worker;
 use strict;
 use warnings;
-use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
+use Fcntl qw(O_CREAT O_EXCL O_WRONLY :flock);
 use Errno qw(ECHILD EINTR);
 use POSIX ();
 use Proc::Background;
@@ -16,6 +16,10 @@ sub start {
     }
     sysopen(my $stdout, $args{stdout_path}, O_WRONLY | O_CREAT | O_EXCL, 0600)
         or die "Cannot create worker output: $!";
+    if ($args{lock_stdout}) {
+        die 'Worker output locking is unavailable on Windows' if $^O eq 'MSWin32';
+        flock($stdout, LOCK_EX | LOCK_NB) or die "Cannot lock worker output: $!";
+    }
     sysopen(my $stderr, $args{stderr_path}, O_WRONLY | O_CREAT | O_EXCL, 0600)
         or die "Cannot create worker error output: $!";
     binmode $stdout, ':raw';
