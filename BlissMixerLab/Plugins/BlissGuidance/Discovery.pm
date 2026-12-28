@@ -2,6 +2,7 @@ package Plugins::BlissGuidance::Discovery;
 
 use strict;
 use warnings;
+use JSON::PP ();
 use Slim::Utils::PluginManager;
 
 use constant DESCRIPTOR_PROTOCOL_VERSION => 1;
@@ -80,6 +81,36 @@ sub native_spi_config {
     my $error = _validate_native_config($provider->{descriptor}, $config);
     die "invalid native SPI configuration: $error" if $error;
     return $config;
+}
+
+sub recover_artifact_lease {
+    my ($provider, $artifacts) = @_;
+    return recover_lease($provider, [], $artifacts);
+}
+
+sub recover_lease {
+    my ($provider, $resources, $artifacts) = @_;
+    return unless ref($provider) eq 'HASH' && $provider->{available}
+        && ref($resources) eq 'ARRAY' && ref($artifacts) eq 'ARRAY';
+    my $module = $provider->{module} || '';
+    return unless $module;
+    my $json = JSON::PP->new->canonical;
+    my $encoded = eval { $json->encode([$resources, $artifacts]) };
+    return unless defined $encoded;
+    my $copy = eval { $json->decode($encoded) };
+    return unless ref($copy) eq 'ARRAY' && ref($copy->[0]) eq 'ARRAY' && ref($copy->[1]) eq 'ARRAY';
+    my $lease = eval {
+        $module->can('guidance_provider_recover_lease_v1')
+            ? $module->guidance_provider_recover_lease_v1($copy->[0], $copy->[1])
+            : !@{$copy->[0]} && $module->can('guidance_provider_recover_artifact_lease_v1')
+                ? $module->guidance_provider_recover_artifact_lease_v1($copy->[1]) : undef
+    };
+    return unless ref($lease) eq 'HASH' && defined($lease->{durable}) && !ref($lease->{durable})
+        && "$lease->{durable}" eq '1' && ref($lease->{guard}) && ref($lease->{release}) eq 'CODE'
+        && ref($lease->{resources}) eq 'ARRAY'
+        && ref($lease->{artifacts}) eq 'ARRAY';
+    return unless eval { $json->encode([$lease->{resources}, $lease->{artifacts}]) eq $encoded };
+    return $lease;
 }
 
 sub process_environment {
