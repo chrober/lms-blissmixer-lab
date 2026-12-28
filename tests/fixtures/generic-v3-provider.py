@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import time
 
 if os.environ.get('BLISS_TEST_EXPECT_SECRET') == '1' and os.environ.get('BLISS_TEST_PRIVATE_VALUE') != 'private-value':
     sys.exit(4)
@@ -19,6 +20,7 @@ for line in sys.stdin:
         selected = request.get('selected_channels', [])
         response = {'type':'prepared', 'provider_id':'third-party-native', 'snapshot_id':'fixture', 'diagnostics':{}}
     elif kind == 'score':
+        time.sleep(float(os.environ.get('BLISS_TEST_SCORE_DELAY', '0')))
         response = {'type':'scores', 'provider_id':'third-party-native', 'request_id':request['request_id'],
             'diagnostics':{}, 'signals':[
                 {'candidate_id':candidate['candidate_id'], 'channel':'personal_rating', 'scope':'global',

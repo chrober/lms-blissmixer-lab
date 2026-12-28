@@ -77,4 +77,44 @@ if ($^O eq 'MSWin32') {
     }), 'real native result can be reconciled after its process exits');
     is($released,1,'real native recovery invokes provider-owned release');
 }
+SKIP: {
+    skip 'crash and inherited lock test requires Unix', 4 if $^O eq 'MSWin32';
+    pipe(my $reader, my $writer) or die $!;
+    my $pid = fork();
+    skip 'fork unavailable', 4 unless defined $pid;
+    if (!$pid) {
+        close $reader;
+        my $orphan = Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$directory, program=>$mixer,
+            request=>$request, retain_files=>1, environment=>{BLISS_TEST_SCORE_DELAY=>'2'},
+            before_spawn=>sub {
+                my $ctx = shift;
+                mkdir "$ctx->{directory}/leases" or die $!;
+                return Plugins::BlissGuidance::LeaseJournal->new("$ctx->{directory}/leases")->create('lease',
+                    {provider_id=>'third-party',native_provider_id=>'third-party-native',resources=>[],artifacts=>[],
+                    binding=>{job_id=>'job',provider_id=>'third-party-native',request_sha256=>$ctx->{request_sha256}}});
+            });
+        print {$writer} $orphan->{directory}, "\n"; close $writer;
+        sleep 20;
+        exit 0;
+    }
+    close $writer;
+    my $orphan_dir = <$reader>; close $reader;
+    chomp $orphan_dir if defined $orphan_dir;
+    ok(defined($orphan_dir) && -d $orphan_dir, 'host started a real native worker with a durable journal');
+    kill 'KILL', $pid;
+    waitpid($pid, 0);
+    my $count = 0;
+    my $resolve = sub { return {durable=>1,guard=>{},resources=>[],artifacts=>[],release=>sub {$count++}} };
+    ok(!Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover($orphan_dir, $resolve),
+        'host crash does not release while the native reader is active');
+    my $deadline = Time::HiRes::time() + 10;
+    my $recovered = 0;
+    while (Time::HiRes::time() < $deadline) {
+        $recovered = Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover($orphan_dir, $resolve);
+        last if $recovered;
+        Time::HiRes::sleep(0.1);
+    }
+    ok($recovered, 'surviving native worker supplies proof for recovery after host crash');
+    is($count,1,'crash recovery releases the provider lease exactly once');
+}
 done_testing();
