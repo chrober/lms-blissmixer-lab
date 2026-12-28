@@ -2953,6 +2953,15 @@ ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
         {id=>'fixture',program=>'/fixture'}, {deadline_ms=>500}, {}, {}, sub {$result=shift});
     $http->{error}->($http,'timeout');
     ok(!$result->{valid} && $result->{diagnostic} eq 'timeout', 'timeout yields neutral failure');
+    local $TestLog::DEBUG_ENABLED = 1;
+    local @TestLog::DEBUG_LINES;
+    $result=undef;
+    Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync(12001,
+        {id=>'fixture',program=>'/fixture'}, {deadline_ms=>500}, {}, {}, sub {$result=shift});
+    $http->{error}->($http,'Connect timed out: unrelated sensitive detail');
+    ok(scalar(grep { $_ eq 'Native guidance: local mixer HTTP connection timed out' } @TestLog::DEBUG_LINES),
+        'connection timeout identifies the local transport without exposing details');
+    ok(!scalar(grep { /sensitive detail/ } @TestLog::DEBUG_LINES), 'transport diagnostic does not log raw errors');
 }
 {
     no warnings 'redefine';
@@ -3020,6 +3029,28 @@ ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
     is($http_started || 0, 0, 'unavailable mixer port starts no native HTTP request');
     is($released || 0, 1, 'lease is released when the native reader provably never started');
     is_deeply($result, [], 'unavailable mixer remains neutral');
+}
+
+{
+    no warnings 'redefine';
+    my ($result, $released, $http_started);
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Slim::Networking::SimpleAsyncHTTP::new = sub { $http_started++; die 'HTTP must not start' };
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    my $resource = {kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot',generation=>'digest'}};
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        $_[2]{register_resource_lease_v1}->({durable=>1, guard=>{}, resources=>[$resource], artifacts=>[], release=>sub { $released++ }});
+        return {id=>'third-party-native', program=>'/trusted/provider', spi_version=>3, resources=>[], artifacts=>[], resources_v3=>[$resource], options=>{invalid=>bless({}, 'TestInvalidJson')}};
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[{key=>'strength',guidance_channel=>'rating'}]}},
+        resolved=>{valid=>1, enabled=>1, effective=>{strength=>90}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.9}],
+    }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result = shift });
+    is($http_started || 0, 0, 'serialization failure occurs before starting an HTTP reader');
+    is($released || 0, 1, 'serialization failure releases a lease when no reader started');
+    is_deeply($result, [], 'serialization failure leaves guidance neutral');
 }
 
 done_testing();

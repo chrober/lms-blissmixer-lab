@@ -2173,6 +2173,12 @@ sub _scoreGuidanceThroughMixerAsync {
         return $cb->({valid=>0, signals=>[], diagnostic=>'immutable resource lease lifecycle is not yet supported'});
     }
     my $payload = _guidanceHostPayload($config, $request, $policy, $provider);
+    # Serialize before constructing or sending the HTTP request. Only this
+    # local failure proves that the native reader could not have started.
+    my $json = eval { to_json($payload) };
+    return $cb->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'not_started',
+        valid=>0, signals=>[], diagnostic=>'native guidance request could not be serialized'})
+        unless defined $json && !$@;
     my $timeout = ($payload->{deadline_ms} / 1000) + 1;
     Slim::Networking::SimpleAsyncHTTP->new(
         sub {
@@ -2182,9 +2188,13 @@ sub _scoreGuidanceThroughMixerAsync {
             _dispatchGuidanceDiagnostics($provider, $result);
             $cb->($result);
         },
-        sub { $cb->({valid=>0, signals=>[], diagnostic=>$_[1] || 'native guidance request failed'}) },
+        sub {
+            main::DEBUGLOG && $log->debug('Native guidance: local mixer HTTP connection timed out')
+                if defined($_[1]) && $_[1] =~ /^Connect timed out/;
+            $cb->({valid=>0, signals=>[], diagnostic=>$_[1] || 'native guidance request failed'});
+        },
         {timeout=>$timeout},
-    )->post("http://localhost:$port/api/guidance/score", 'Content-Type'=>'application/json;charset=utf-8', to_json($payload));
+    )->post("http://localhost:$port/api/guidance/score", 'Content-Type'=>'application/json;charset=utf-8', $json);
 }
 
 sub _scoreGuidanceThroughOneShotAsync {
