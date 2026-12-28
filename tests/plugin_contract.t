@@ -3004,13 +3004,16 @@ ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
 }
 {
     no warnings 'redefine';
-    my ($http, $result, $released);
+    my ($http, $result, $released, $finish, $lease_token);
     local *Slim::Utils::Timers::setTimer = sub {};
     local *Slim::Utils::Timers::killTimers = sub {};
     local *Slim::Networking::SimpleAsyncHTTP::new = sub { $http=bless {ok=>$_[1], error=>$_[2], options=>$_[3]}, 'TestGuidanceAsyncHttp'; return $http };
     local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
     local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
     local *Plugins::BlissMixerLab::Plugin::_dispatchGuidanceDiagnostics = sub {};
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughOneShotAsync = sub {
+        $finish=$_[5]; $lease_token=$_[6];
+    };
     my $resource = {kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot',generation=>'digest'}};
     local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
         $_[2]{register_resource_lease_v1}->({durable=>1, guard=>{}, resources=>[$resource], artifacts=>[], release=>sub { $released++ }});
@@ -3020,21 +3023,22 @@ ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
         provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[{key=>'strength',guidance_channel=>'rating'}]}},
         resolved=>{valid=>1, enabled=>1, effective=>{strength=>90}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.9}],
     }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result = shift });
-    ok($http->{posted}, 'a properly leased snapshot is sent through the real native HTTP adapter');
-    is($released || 0, 0, 'lease is retained while native HTTP is in flight');
-    $http->{content}='{"response_version":"guidance_host_response_v1","reader_lifecycle_v1":"reaped","valid":true,"v3_signals":[{"candidate_id":"track-match","channel":"rating","scope":"global","score":1,"confidence":1}]}';
-    $http->{ok}->($http);
-    ok($result->[0]{by_candidate}{'track-match'}{weight} > 1, 'real HTTP adapter returns the native signal');
-    is($released, 1, 'real HTTP adapter releases lease after native reap proof');
+    ok($finish && $lease_token && !$http, 'a leased snapshot uses the recoverable one-shot transport');
+    is($released || 0, 0, 'lease is retained while the native worker is in flight');
+    $finish->({response_version=>'guidance_host_response_v1',reader_lifecycle_v1=>'reaped',valid=>1,
+        v3_signals=>[{candidate_id=>'track-match',channel=>'rating',scope=>'global',score=>1,confidence=>1}]});
+    ok($result->[0]{by_candidate}{'track-match'}{weight} > 1, 'one-shot transport returns the native signal');
+    is($released, 1, 'one-shot transport releases lease after native reap proof');
 }
 {
     no warnings 'redefine';
-    my ($http, $result, $released);
+    my ($http, $result, $released, $finish);
     local *Slim::Utils::Timers::setTimer = sub {};
     local *Slim::Utils::Timers::killTimers = sub {};
     local *Slim::Networking::SimpleAsyncHTTP::new = sub { $http=bless {ok=>$_[1], error=>$_[2], options=>$_[3]}, 'TestGuidanceAsyncHttp'; return $http };
     local *Plugins::BlissGuidance::Discovery::process_environment = sub { {} };
     local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub { $_[3]->({available=>1, artifacts=>[]}) };
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughOneShotAsync = sub { $finish=$_[5] };
     my $resource = {kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot',generation=>'digest'}};
     local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
         $_[2]{register_resource_lease_v1}->({durable=>1, guard=>{}, resources=>[$resource], artifacts=>[], release=>sub { $released++ }});
@@ -3044,9 +3048,9 @@ ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
         provider=>{provider_id=>'third-party', available=>1, descriptor=>{controls=>[{key=>'strength',guidance_channel=>'rating'}]}},
         resolved=>{valid=>1, enabled=>1, effective=>{strength=>90}}, policies=>[{channel=>'rating', policy=>'bounded_influence', weight=>0.9}],
     }], [], \@lastfm_track_candidates, {}, sub { 1 }, sub { $result = shift });
-    $http->{error}->($http, 'transport disconnected');
-    is($released || 0, 0, 'HTTP transport failure does not release an unconfirmed reader lease');
-    is_deeply($result, [], 'HTTP failure leaves this provider neutral');
+    $finish->({valid=>0, signals=>[], diagnostic=>'worker returned no completion proof'});
+    is($released || 0, 0, 'worker failure does not release an unconfirmed reader lease');
+    is_deeply($result, [], 'worker failure leaves this provider neutral');
 }
 {
     no warnings 'redefine';
