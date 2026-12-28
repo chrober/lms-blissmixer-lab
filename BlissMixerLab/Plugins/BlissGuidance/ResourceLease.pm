@@ -77,6 +77,22 @@ sub settle_from_optimizer {
     return $self->settle($id, $matching[0]{state});
 }
 
+# Reconstruct only from a provider-owned trusted lease and a previously saved
+# request binding. The ordinary verifier remains the sole authority to release.
+sub recover_optimizer {
+    my ($self, $id, $lease, $resources, $artifacts, $binding, $result) = @_;
+    return 0 unless defined($id) && _valid_optimizer_binding($binding);
+    return 0 if $self->{recovered_done}{$id};
+    if (exists $self->{pending}{$id}) {
+        return 0 unless $self->matches($id, $resources, $artifacts);
+    } else {
+        return 0 unless $self->hold($id, $lease, $resources, $artifacts, $binding);
+    }
+    my $settled = $self->settle_from_optimizer($id, $binding, $result);
+    $self->{recovered_done}{$id} = 1 if $settled;
+    return $settled;
+}
+
 sub settle {
     my ($self, $id, $lifecycle) = @_;
     return 0 unless defined($id) && exists($self->{pending}{$id})
