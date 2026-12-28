@@ -368,7 +368,10 @@ sub initPlugin {
 sub _recoverGuidanceLeases {
     my ($generation, $remaining) = @_;
     my $root = Slim::Utils::Prefs::preferences('server')->get('cachedir');
-    return unless defined($root) && !ref($root) && -d $root && !-l $root;
+    return unless defined($root) && !ref($root);
+    require Cwd;
+    $root = Cwd::abs_path($root);
+    return unless defined($root) && -d $root;
     opendir(my $dh, $root) or return;
     my @dirs = map { File::Spec->catdir($root, $_) }
         grep { /\Abliss-guidance-[A-Za-z0-9_]+\z/ } readdir($dh);

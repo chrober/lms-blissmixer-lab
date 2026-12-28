@@ -3096,4 +3096,18 @@ ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
     is_deeply($result, [], 'serialization failure leaves guidance neutral');
 }
 
+SKIP: {
+    my $root = tempdir(CLEANUP=>1);
+    mkdir "$root/cache" or die $!;
+    mkdir "$root/cache/bliss-guidance-fixture" or die $!;
+    mkdir "$root/cache/bliss-guidance-fixture/leases" or die $!;
+    skip 'cache symlink unavailable', 1 unless eval { symlink "$root/cache", "$root/cache-link" };
+    no warnings 'redefine';
+    local $TestPrefs::values{server}{cachedir} = "$root/cache-link";
+    local *Plugins::BlissGuidance::Discovery::discover = sub { return {providers=>[]} };
+    my $seen = 0;
+    local *Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover = sub { $seen++; return 1 };
+    Plugins::BlissMixerLab::Plugin::_recoverGuidanceLeases(0,0);
+    is($seen,1,'startup recovery follows the server-configured cache symlink');
+}
 done_testing();
