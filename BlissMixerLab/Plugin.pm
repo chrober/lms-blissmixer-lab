@@ -2160,7 +2160,7 @@ sub _guidanceHostCapabilitiesAsync {
 }
 
 sub _scoreGuidanceThroughMixerAsync {
-    my ($port, $config, $request, $policy, $provider, $cb, $lease_id) = @_;
+    my ($port, $config, $request, $policy, $provider, $cb, $lease_id, $is_live) = @_;
     # No HTTP request (and therefore no native reader) can have started here.
     # Preserve that local proof so an already-held snapshot lease can settle.
     return $cb->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'not_started',
@@ -2180,8 +2180,13 @@ sub _scoreGuidanceThroughMixerAsync {
         valid=>0, signals=>[], diagnostic=>'native guidance request could not be serialized'})
         unless defined $json && !$@;
     my $timeout = ($payload->{deadline_ms} / 1000) + 1;
+    my ($attempts, $finished, $send) = (0, 0);
+    $send = sub {
+    $attempts++;
     Slim::Networking::SimpleAsyncHTTP->new(
         sub {
+            return if $finished++;
+            undef $send;
             my $result = eval { from_json($_[0]->content) };
             $result = {valid=>0, signals=>[], diagnostic=>'native mixer returned invalid guidance JSON'}
                 unless ref($result) eq 'HASH';
@@ -2189,12 +2194,23 @@ sub _scoreGuidanceThroughMixerAsync {
             $cb->($result);
         },
         sub {
+            return if $finished;
             main::DEBUGLOG && $log->debug('Native guidance: local mixer HTTP connection timed out')
                 if defined($_[1]) && $_[1] =~ /^Connect timed out/;
+            # Lyrion emits this only from its connect stage, before onConnect
+            # writes the request. Never retry an ambiguous post-connect error.
+            if (defined($_[1]) && $_[1] =~ /^Connect timed out:/ && $attempts == 1
+                    && ref($is_live) eq 'CODE' && eval { $is_live->() }) {
+                return $send->();
+            }
+            $finished = 1;
+            undef $send;
             $cb->({valid=>0, signals=>[], diagnostic=>$_[1] || 'native guidance request failed'});
         },
         {timeout=>$timeout},
     )->post("http://localhost:$port/api/guidance/score", 'Content-Type'=>'application/json;charset=utf-8', $json);
+    };
+    $send->();
 }
 
 sub _scoreGuidanceThroughOneShotAsync {
@@ -2386,7 +2402,7 @@ sub _runGenericGuidance {
                                         $environment, $complete_with_lease, $lease_id);
                                 } else {
                                     _scoreGuidanceThroughMixerAsync($port, $config, $request, \%wire, $provider,
-                                        $complete_with_lease, $lease_id);
+                                        $complete_with_lease, $lease_id, $is_live);
                                 }
                             },
                         }, sub {

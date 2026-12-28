@@ -2965,6 +2965,45 @@ ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
 }
 {
     no warnings 'redefine';
+    my (@http, $result, $live);
+    $live = 1;
+    local *Slim::Networking::SimpleAsyncHTTP::new = sub {
+        my $h = bless {ok=>$_[1], error=>$_[2], options=>$_[3]}, 'TestGuidanceAsyncHttp';
+        push @http, $h;
+        return $h;
+    };
+    local *Plugins::BlissMixerLab::Plugin::_dispatchGuidanceDiagnostics = sub {};
+    Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync(12001,
+        {id=>'fixture',program=>'/fixture'}, {deadline_ms=>500}, {}, {}, sub {$result=shift}, undef, sub {$live});
+    $http[0]{error}->($http[0], 'Connect timed out: transient');
+    is(scalar @http, 2, 'a pre-connect timeout retries once while the request is live');
+    if ($http[1]) {
+        $http[1]{content}='{"valid":true,"signals":[]}';
+        $http[1]{ok}->($http[1]);
+    }
+    ok($result && $result->{valid}, 'successful retry returns the native guidance');
+    @http=(); $result=undef; $live=0;
+    Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync(12001,
+        {id=>'fixture',program=>'/fixture'}, {deadline_ms=>500}, {}, {}, sub {$result=shift}, undef, sub {$live});
+    $http[0]{error}->($http[0], 'Connect timed out: transient');
+    is(scalar @http, 1, 'a request that is no longer live never retries');
+    ok(!$result->{valid}, 'expired request remains neutral');
+    @http=(); $result=undef; $live=1;
+    Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync(12001,
+        {id=>'fixture',program=>'/fixture'}, {deadline_ms=>500}, {}, {}, sub {$result=shift}, undef, sub {$live});
+    $http[0]{error}->($http[0], 'Connect timed out: transient');
+    $http[1]{error}->($http[1], 'Connect timed out: transient') if $http[1];
+    is(scalar @http, 2, 'repeated connection failure is retried at most once');
+    ok($result && !$result->{valid}, 'repeated failure is neutral');
+    @http=(); $result=undef;
+    Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync(12001,
+        {id=>'fixture',program=>'/fixture'}, {deadline_ms=>500}, {}, {}, sub {$result=shift}, undef, sub {$live});
+    $http[0]{error}->($http[0], 'response disconnected');
+    is(scalar @http, 1, 'ambiguous post-connect errors never retry');
+    ok($result && !$result->{valid}, 'ambiguous error remains neutral');
+}
+{
+    no warnings 'redefine';
     my ($http, $result, $released);
     local *Slim::Utils::Timers::setTimer = sub {};
     local *Slim::Utils::Timers::killTimers = sub {};
