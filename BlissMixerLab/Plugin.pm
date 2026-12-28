@@ -2213,11 +2213,6 @@ sub _scoreGuidanceThroughMixerAsync {
     if (($lease_id || $immutable) && !$resourceLeases->matches($lease_id, $resources, $config->{artifacts})) {
         return $cb->({valid=>0, signals=>[], diagnostic=>'immutable resource lease lifecycle is not yet supported'});
     }
-    # A leased reader needs a durable completion proof if the HTTP caller
-    # disappears. Run it in the private one-shot worker, whose output lock
-    # and journal survive the Lyrion process; ordinary requests keep HTTP.
-    return _scoreGuidanceThroughOneShotAsync($config, $request, $policy, $provider, {}, $cb, $lease_id)
-        if $lease_id;
     my $payload = _guidanceHostPayload($config, $request, $policy, $provider);
     # Serialize before constructing or sending the HTTP request. Only this
     # local failure proves that the native reader could not have started.
@@ -2225,6 +2220,11 @@ sub _scoreGuidanceThroughMixerAsync {
     return $cb->({response_version=>'guidance_host_response_v1', reader_lifecycle_v1=>'not_started',
         valid=>0, signals=>[], diagnostic=>'native guidance request could not be serialized'})
         unless defined $json && !$@;
+    # A leased reader needs a durable completion proof if the HTTP caller
+    # disappears. Run it in the private one-shot worker, whose output lock
+    # and journal survive the Lyrion process; ordinary requests keep HTTP.
+    return _scoreGuidanceThroughOneShotAsync($config, $request, $policy, $provider, {}, $cb, $lease_id)
+        if $lease_id;
     my $timeout = ($payload->{deadline_ms} / 1000) + 1;
     my ($attempts, $finished, $send) = (0, 0);
     $send = sub {
