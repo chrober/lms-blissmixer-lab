@@ -42,7 +42,8 @@ sub start {
             stdout_path=>$stdout, stderr_path=>$stderr);
     }
     die 'Guidance worker did not start' unless ref($worker);
-    return bless {worker=>$worker, directory=>$directory, request=>$request, stdout=>$stdout, stderr=>$stderr}, $class;
+    return bless {worker=>$worker, directory=>$directory, request=>$request, stdout=>$stdout, stderr=>$stderr,
+        retain_files=>$args{retain_files} ? 1 : 0}, $class;
 }
 
 sub poll {
@@ -64,11 +65,26 @@ sub poll {
     if ($response && ($status->{state} || '') ne 'completed' && !$status->{exit_status_unknown}) {
         $response->{valid} = 0;
     }
-    unlink $self->{request}, $self->{stdout}, $self->{stderr};
-    rmdir $self->{directory};
-    return $self->{terminal} = $response
+    my $terminal = $self->{terminal} = $response
         ? {state=>'completed', response=>$response}
         : {state=>'failed', error=>'Guidance worker returned no complete response'};
+    unless ($self->{retain_files}) {
+        unlink $self->{request}, $self->{stdout}, $self->{stderr};
+        rmdir $self->{directory};
+    }
+    return $terminal;
+}
+
+sub cleanup {
+    my $self = shift;
+    my $response = $self->{terminal} && $self->{terminal}{response};
+    return 0 unless $self->{retain_files} && ref($response) eq 'HASH'
+        && ($response->{reader_lifecycle_v1} || '') =~ /\A(?:reaped|not_started)\z/;
+    for my $path ($self->{request}, $self->{stdout}, $self->{stderr}) {
+        return 0 if (-e $path || -l $path) && !unlink($path);
+    }
+    return 0 if -l $self->{directory};
+    return rmdir($self->{directory}) ? 1 : 0;
 }
 
 1;

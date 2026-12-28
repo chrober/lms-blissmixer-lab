@@ -47,6 +47,28 @@ my $result = $job->poll;
 is($result->{state}, 'completed', 'reads completed native response');
 is($result->{response}{reader_lifecycle_v1}, 'reaped', 'preserves reader lifecycle proof');
 ok(!-e $request_file, 'removes request only after worker completion');
+my $retained_request;
+my $retained = Plugins::BlissMixerLab::GuidanceOneShot->start(
+    work_dir=>$parent, program=>'trusted-mixer', request=>{job_id=>'retained'},
+    retain_files=>1, spawn=>sub {
+        my %args = @_;
+        $retained_request = $args{command}[2];
+        return LocalWorker->new(\%args);
+    });
+$retained->poll;
+is($retained->poll->{state}, 'completed', 'leased worker completes normally');
+ok(-f $retained_request, 'leased request and proof remain until explicitly settled');
+ok($retained->cleanup, 'settled worker files can be removed explicitly');
+ok(!-e $retained_request, 'explicit cleanup removes the private request');
+my $unconfirmed_dir = tempdir(DIR=>$parent, CLEANUP=>1);
+my $unconfirmed_file = File::Spec->catfile($unconfirmed_dir, 'request.json');
+open my $unknown_fh, '>:raw', $unconfirmed_file or die $!; print {$unknown_fh} '{}'; close $unknown_fh;
+my $unconfirmed = bless {retain_files=>1,directory=>$unconfirmed_dir,request=>$unconfirmed_file,
+    stdout=>File::Spec->catfile($unconfirmed_dir,'response.json'),
+    stderr=>File::Spec->catfile($unconfirmed_dir,'error.log'),
+    terminal=>{response=>{reader_lifecycle_v1=>'unconfirmed'}}}, 'Plugins::BlissMixerLab::GuidanceOneShot';
+ok(!$unconfirmed->cleanup, 'unconfirmed reader cannot authorize cleanup');
+ok(-f $unconfirmed_file, 'unconfirmed request remains available for recovery');
 SKIP: {
     skip 'JSON::XS is not installed', 2 unless eval { require JSON::XS; 1 };
     my $boolean_request;

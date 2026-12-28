@@ -2229,6 +2229,7 @@ sub _scoreGuidanceThroughOneShotAsync {
         my $cache_dir = Slim::Utils::Prefs::preferences('server')->get('cachedir');
         Plugins::BlissMixerLab::GuidanceOneShot->start(
             work_dir=>$cache_dir, program=>$mixerBinary, environment=>$environment,
+            retain_files=>($lease_id ? 1 : 0),
             request=>_guidanceHostPayload($config, $request, $policy, $provider));
     };
     return $cb->({valid=>0, signals=>[], diagnostic=>'could not start isolated guidance worker'}) unless $job;
@@ -2246,6 +2247,11 @@ sub _scoreGuidanceThroughOneShotAsync {
             : {valid=>0, signals=>[], diagnostic=>'isolated guidance worker failed'};
         _dispatchGuidanceDiagnostics($provider, $response);
         $cb->($response);
+        # A retained response may be the only durable evidence of reader
+        # completion. Remove it only after the lease has actually settled.
+        if ($lease_id && !$resourceLeases->matches($lease_id, $resources, $config->{artifacts})) {
+            $log->warn('Could not remove settled native guidance worker files') unless $job->cleanup;
+        }
     };
     Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 0.01, $poll);
 }
