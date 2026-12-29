@@ -70,10 +70,7 @@ while (Time::HiRes::time() < $limit) {
 is($result->{response}{reader_lifecycle_v1}, 'reaped', 'leased native reader produces reap proof');
 ok(-f $leased_job->{request} && -f $leased_job->{stdout}, 'leased request and proof remain after process exit');
 my $released = 0;
-if ($^O eq 'MSWin32') {
-    ok(!Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover($leased_job->{directory}, sub {}),
-        'recovery fails closed without the Unix output lock');
-} else {
+{
     ok(Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover($leased_job->{directory}, sub {
         return {durable=>1,guard=>{},resources=>[],artifacts=>[],release=>sub {$released++}};
     }), 'real native result can be reconciled after its process exits');

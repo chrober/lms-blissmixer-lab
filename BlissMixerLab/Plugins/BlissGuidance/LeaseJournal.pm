@@ -1,12 +1,47 @@
 package Plugins::BlissGuidance::LeaseJournal;
 use strict;
 use warnings;
-use Fcntl qw(O_RDONLY O_WRONLY O_CREAT O_EXCL);
+use Fcntl qw(O_RDONLY O_WRONLY O_CREAT O_EXCL :flock);
 use File::Spec ();
 use IO::Handle ();
 use JSON::PP ();
 
 my $MAX_RECORD = 256 * 1024;
+
+# Hold the same handle through verification and settlement. On Windows,
+# deny sharing instead of relying on flock surviving a process launch.
+sub recovery_supported {
+    return 1 unless $^O eq 'MSWin32';
+    return eval { require Win32API::File; require Symbol; 1 } || 0;
+}
+
+sub open_completed_output {
+    my ($self, $path, $limit) = @_;
+    return unless defined($path) && !ref($path) && !-l $path && -f $path;
+    my @before = lstat($path);
+    return unless @before && $before[7] <= $limit;
+    my $fh;
+    if ($^O eq 'MSWin32') {
+        return unless recovery_supported();
+        my $attrs = Win32API::File::GetFileAttributes($path);
+        return if !defined($attrs) || ($attrs & 0x400); # reparse point
+        my $handle = Win32API::File::createFile($path, 're', '') or return;
+        $fh = Symbol::gensym();
+        unless (Win32API::File::OsFHandleOpen($fh, $handle, 'rb')) {
+            Win32API::File::CloseHandle($handle);
+            return;
+        }
+    } else {
+        sysopen($fh, $path, O_RDONLY) or return;
+        flock($fh, LOCK_EX | LOCK_NB) or return;
+    }
+    binmode $fh, ':raw' or return;
+    my @opened = stat($fh);
+    return unless @opened && $opened[7] <= $limit
+        && $before[0] == $opened[0] && $before[1] == $opened[1];
+    return $fh;
+}
+
 sub new {
     my ($class, $root) = @_;
     die 'invalid lease journal directory' unless defined($root) && !ref($root)

@@ -32,11 +32,9 @@ open my $out, '>:raw', "$dir/response.json" or die $!; print {$out} '{'; close $
 ok(!$recover->(), 'partial result cannot release a lease');
 my $response = {response_version=>'guidance_host_response_v1',reader_lifecycle_v1=>'reaped',valid=>1};
 open $out, '>:raw', "$dir/response.json" or die $!; print {$out} $json->encode($response); close $out;
-if ($^O eq 'MSWin32') {
-    ok(!$recover->(), 'Windows recovery fails closed without an inherited lock');
-} else {
+{
     open my $lock, '+<:raw', "$dir/response.json" or die $!;
-    flock($lock,LOCK_EX|LOCK_NB) or die $!;
+    flock($lock,LOCK_EX|LOCK_NB) or die $! unless $^O eq 'MSWin32';
     ok(!$recover->(), 'active native writer blocks recovery');
     close $lock;
     open my $append, '>>:raw', "$dir/request.json" or die $!; print {$append} ' '; close $append;
@@ -45,5 +43,6 @@ if ($^O eq 'MSWin32') {
     open $in, '>:raw', "$dir/request.json" or die $!; print {$in} $request; close $in;
     ok($recover->(), 'matching finished native result recovers the lease');
     is($released,1,'provider performs exactly one release');
+    ok(!-d $dir, 'recovery closes handles before deleting the private directory');
 }
 done_testing();

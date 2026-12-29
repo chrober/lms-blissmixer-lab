@@ -4,13 +4,13 @@ use warnings;
 use Digest::SHA qw(sha256_hex);
 use File::Basename qw(basename);
 use File::Spec ();
-use Fcntl qw(O_RDONLY :flock);
+use Fcntl qw(O_RDONLY);
 use JSON::PP ();
 use Plugins::BlissGuidance::LeaseJournal;
 use Plugins::BlissGuidance::ResourceLease;
 
 sub _open_checked {
-    my ($path, $limit, $lock) = @_;
+    my ($path, $limit) = @_;
     return if -l $path || !-f $path;
     my @before = lstat($path);
     return unless @before && $before[7] <= $limit;
@@ -18,20 +18,18 @@ sub _open_checked {
     binmode $fh, ':raw';
     my @opened = stat($fh);
     return unless @opened && $before[0] == $opened[0] && $before[1] == $opened[1];
-    return if $lock && !flock($fh, LOCK_EX|LOCK_NB);
     return $fh;
 }
 
 sub recover {
     my ($dir, $resolve) = @_;
-    return 0 if $^O eq 'MSWin32';
     return 0 unless defined($dir) && !ref($dir) && ref($resolve) eq 'CODE'
         && basename($dir) =~ /\Abliss-guidance-[A-Za-z0-9_]+\z/ && -d $dir && !-l $dir;
     my $root = File::Spec->catdir($dir, 'leases');
     return 0 if !-d $root || -l $root;
     my $journal = eval { Plugins::BlissGuidance::LeaseJournal->new($root) } or return 0;
     my $record = $journal->read('lease') or return 0;
-    my $input = _open_checked(File::Spec->catfile($dir, 'request.json'), 2*1024*1024, 0) or return 0;
+    my $input = _open_checked(File::Spec->catfile($dir, 'request.json'), 2*1024*1024) or return 0;
     local $/;
     my $bytes = <$input>;
     return 0 unless defined($bytes) && length($bytes) <= 2*1024*1024
@@ -43,7 +41,7 @@ sub recover {
     my $json = JSON::PP->new->canonical;
     return 0 unless eval { $json->encode($request->{provider}{resources_v3} || []) eq $json->encode($record->{resources})
         && $json->encode($request->{provider}{artifacts} || []) eq $json->encode($record->{artifacts}) };
-    my $output = _open_checked(File::Spec->catfile($dir, 'response.json'), 8*1024*1024, 1) or return 0;
+    my $output = $journal->open_completed_output(File::Spec->catfile($dir, 'response.json'), 8*1024*1024) or return 0;
     my $response_bytes = <$output>;
     return 0 unless defined($response_bytes) && length($response_bytes) <= 8*1024*1024;
     my $response = eval { JSON::PP->new->utf8->decode($response_bytes) };
@@ -55,6 +53,8 @@ sub recover {
     return 0 unless $registry->hold('recovered', $lease, $record->{resources}, $record->{artifacts}, $record->{binding})
         && $registry->settle('recovered', $response->{reader_lifecycle_v1});
     return 0 unless $journal->remove('lease');
+    close $output;
+    close $input;
     return 0 unless rmdir($root);
     for my $name (qw(request.json response.json error.log)) {
         my $path = File::Spec->catfile($dir, $name);

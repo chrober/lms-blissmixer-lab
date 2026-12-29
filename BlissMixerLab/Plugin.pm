@@ -361,7 +361,7 @@ sub initPlugin {
     # Freeze the orphan cohort before accepting new requests. A later live job
     # must never be treated as an abandoned reader by a recovery timer.
     my $orphans = _guidanceRecoveryCandidates();
-    if (@$orphans && $^O ne 'MSWin32') {
+    if (@$orphans && Plugins::BlissGuidance::LeaseJournal->recovery_supported) {
         Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 10, sub {
             return unless $initialized && $generation == $dstm_generation;
             _recoverGuidanceLeases($generation, 10, $orphans);
@@ -385,7 +385,7 @@ sub _guidanceRecoveryCandidates {
 
 sub _recoverGuidanceLeases {
     my ($generation, $delay, $dirs) = @_;
-    return if $^O eq 'MSWin32'; # recovery cannot yet prove reader death there
+    return unless Plugins::BlissGuidance::LeaseJournal->recovery_supported;
     $dirs = _guidanceRecoveryCandidates() unless ref($dirs) eq 'ARRAY';
     return unless @$dirs;
     my $discovery = eval { Plugins::BlissGuidance::Discovery::discover() };

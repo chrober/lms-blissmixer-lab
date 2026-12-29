@@ -2,7 +2,7 @@
 
 This directory is a source-only copy of
 [`chrober/lms-bliss-guidance-host`](https://github.com/chrober/lms-bliss-guidance-host),
-commit `307c95b` (Perl modules). The shared settings template and JavaScript
+commit `09b5f69` (Perl modules). The shared settings template and JavaScript
 are pinned separately in `tests/guidance_ui_parity.t`.
 
 It is bundled so the Lab release has no hidden Lyrion-plugin dependency. Refresh
