@@ -80,10 +80,11 @@ my $unconfirmed = bless {retain_files=>1,directory=>$unconfirmed_dir,request=>$u
 ok(!$unconfirmed->cleanup, 'unconfirmed reader cannot authorize cleanup');
 ok(-f $unconfirmed_file, 'unconfirmed request remains available for recovery');
 SKIP: {
-    skip 'JSON::XS is not installed', 2 unless eval { require JSON::XS; 1 };
+    skip 'JSON::XS is not installed', 4 unless eval { require JSON::XS; 1 };
     my $boolean_request;
     my $boolean_job = eval { Plugins::BlissMixerLab::GuidanceOneShot->start(
-        work_dir=>$parent, program=>'trusted-mixer', request=>{observation_only=>JSON::XS::true()},
+        work_dir=>$parent, program=>'trusted-mixer', request=>{observation_only=>JSON::XS::true(),
+            nested=>[{enabled=>JSON::XS::false()}]},
         environment=>{}, spawn=>sub {
             my %args = @_;
             open my $fh, '<:raw', $args{command}[2] or die $!;
@@ -94,8 +95,11 @@ SKIP: {
     ok($boolean_job, 'one-shot request supports the host JSON boolean type');
     if ($boolean_job) {
         ok(JSON::PP::decode_json($boolean_request)->{observation_only}, 'observation remains a JSON boolean');
+        my $false = JSON::PP::decode_json($boolean_request)->{nested}[0]{enabled};
+        ok(JSON::PP::is_bool($false), 'nested false remains a JSON boolean');
+        ok(!$false, 'nested false retains its false value');
         $boolean_job->poll;
         $boolean_job->poll;
-    } else { fail('observation remains a JSON boolean') }
+    } else { fail('observation remains a JSON boolean'); fail('nested false remains a JSON boolean'); fail('nested false retains its false value') }
 }
 done_testing();

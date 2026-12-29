@@ -7,9 +7,21 @@ use File::Temp ();
 use Digest::SHA qw(sha256_hex);
 use IO::Handle ();
 use JSON::PP ();
+use Scalar::Util qw(blessed);
 
 my $MAX_REQUEST = 2 * 1024 * 1024;
 my $MAX_RESPONSE = 8 * 1024 * 1024;
+
+sub _json_pp_compatible {
+    my $value = shift;
+    my $type = blessed($value) || '';
+    return $value ? JSON::PP::true : JSON::PP::false
+        if $type eq 'JSON::XS::Boolean' || $type eq 'Cpanel::JSON::XS::Boolean'
+            || $type eq 'Types::Serialiser::Boolean';
+    return [map { _json_pp_compatible($_) } @$value] if ref($value) eq 'ARRAY';
+    return {map { $_ => _json_pp_compatible($value->{$_}) } keys %$value} if ref($value) eq 'HASH';
+    return $value;
+}
 
 sub start {
     my ($class, %args) = @_;
@@ -22,7 +34,7 @@ sub start {
         die 'Guidance process environment is invalid' unless $key =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/
             && defined($environment->{$key}) && !ref($environment->{$key}) && index($environment->{$key}, "\0") < 0;
     }
-    my $bytes = JSON::PP->new->utf8->canonical->encode($args{request});
+    my $bytes = JSON::PP->new->utf8->canonical->encode(_json_pp_compatible($args{request}));
     die 'Guidance request exceeds size limit' if length($bytes) > $MAX_REQUEST;
     my $directory = File::Temp::tempdir('bliss-guidance-XXXXXXXX', DIR=>$args{work_dir});
     my $request = File::Spec->catfile($directory, 'request.json');

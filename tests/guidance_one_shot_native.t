@@ -21,6 +21,8 @@ my $request = {
     policy=>{selected_channels=>[{channel=>'personal_rating', policy=>'bounded_influence', weight=>0.8}]},
     context=>{scope=>'global'}, candidates=>[{candidate_id=>'track-match'}],
 };
+$request->{provider}{options}{host_boolean} = JSON::XS::true()
+    if eval { require JSON::XS; 1 };
 my $directory = tempdir(CLEANUP=>1);
 my $job = Plugins::BlissMixerLab::GuidanceOneShot->start(work_dir=>$directory, program=>$mixer,
     request=>$request, environment=>{BLISS_TEST_EXPECT_SECRET=>'1', BLISS_TEST_PRIVATE_VALUE=>'private-value'});
