@@ -19,7 +19,7 @@ my @assets = (
     [
         'Plugins/BlissGuidance/ResourceLease.pm',
         'BlissMixerLab/Plugins/BlissGuidance/ResourceLease.pm',
-        '6abf00390b113eb4c0af412e3011557fa2d3228fcf21082a6a594e3590569e93',
+        '51650cc4bff8cd7013d2376d88d4af6bc35cb9a42a7c92cf573e9f0beb31de08',
     ],
     [
         'Plugins/BlissGuidance/LeaseJournal.pm',

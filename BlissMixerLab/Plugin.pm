@@ -358,26 +358,36 @@ sub initPlugin {
 
     $initialized = 1;
     my $generation = $dstm_generation;
-    Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 10, sub {
-        return unless $initialized && $generation == $dstm_generation;
-        _recoverGuidanceLeases($generation, 5);
-    });
+    # Freeze the orphan cohort before accepting new requests. A later live job
+    # must never be treated as an abandoned reader by a recovery timer.
+    my $orphans = _guidanceRecoveryCandidates();
+    if (@$orphans && $^O ne 'MSWin32') {
+        Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 10, sub {
+            return unless $initialized && $generation == $dstm_generation;
+            _recoverGuidanceLeases($generation, 10, $orphans);
+        });
+    }
     return $initialized;
 }
 
-sub _recoverGuidanceLeases {
-    my ($generation, $remaining) = @_;
+sub _guidanceRecoveryCandidates {
     my $root = Slim::Utils::Prefs::preferences('server')->get('cachedir');
-    return unless defined($root) && !ref($root);
+    return [] unless defined($root) && !ref($root);
     require Cwd;
     $root = Cwd::abs_path($root);
-    return unless defined($root) && -d $root;
-    opendir(my $dh, $root) or return;
+    return [] unless defined($root) && -d $root;
+    opendir(my $dh, $root) or return [];
     my @dirs = map { File::Spec->catdir($root, $_) }
         grep { /\Abliss-guidance-[A-Za-z0-9_]+\z/ } readdir($dh);
     closedir $dh;
-    @dirs = grep { -d File::Spec->catdir($_, 'leases') && !-l $_ } @dirs;
-    return unless @dirs;
+    return [grep { -d File::Spec->catdir($_, 'leases') && !-l $_ } @dirs];
+}
+
+sub _recoverGuidanceLeases {
+    my ($generation, $delay, $dirs) = @_;
+    return if $^O eq 'MSWin32'; # recovery cannot yet prove reader death there
+    $dirs = _guidanceRecoveryCandidates() unless ref($dirs) eq 'ARRAY';
+    return unless @$dirs;
     my $discovery = eval { Plugins::BlissGuidance::Discovery::discover() };
     my $providers = ref($discovery) eq 'HASH' && ref($discovery->{providers}) eq 'ARRAY'
         ? $discovery->{providers} : [];
@@ -388,18 +398,39 @@ sub _recoverGuidanceLeases {
         return unless @matches == 1;
         return Plugins::BlissGuidance::Discovery::recover_lease($matches[0], $resources, $artifacts);
     };
-    my $pending = 0;
-    for my $dir (@dirs) {
+    my @pending;
+    for my $dir (@$dirs) {
         my $ok = eval { Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover($dir, $resolve) };
         if ($ok) { $log->info('Recovered a completed native guidance lease') }
-        else { $pending++ }
+        elsif (-d $dir && !-l $dir) { push @pending, $dir }
     }
-    if ($pending && $remaining > 0) {
-        Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 10, sub {
+    if (@pending) {
+        $delay = 10 unless defined($delay) && $delay >= 10;
+        $delay = 3600 if $delay > 3600;
+        my $next = $delay < 1800 ? $delay * 2 : 3600;
+        Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + $delay, sub {
             return unless $initialized && $generation == $dstm_generation;
-            _recoverGuidanceLeases($generation, $remaining - 1);
+            _recoverGuidanceLeases($generation, $next, \@pending);
         });
     }
+}
+
+# Retry only a release for which this host already received reader-lifecycle
+# proof. An ambiguous transport failure is never eligible for this path.
+sub _scheduleGuidanceLeaseRetry {
+    my ($id, $resources, $artifacts, $lifecycle, $cleanup, $generation, $delay) = @_;
+    return unless defined($lifecycle) && $lifecycle =~ /\A(?:reaped|not_started)\z/;
+    $delay ||= 10;
+    Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + $delay, sub {
+        return unless $generation == $dstm_generation;
+        return unless $resourceLeases->matches($id, $resources, $artifacts);
+        if ($resourceLeases->settle($id, $lifecycle)) {
+            $cleanup->() if ref($cleanup) eq 'CODE';
+            return;
+        }
+        _scheduleGuidanceLeaseRetry($id, $resources, $artifacts, $lifecycle, $cleanup,
+            $generation, $delay < 1800 ? $delay * 2 : 3600);
+    });
 }
 
 sub postinitPlugin {
@@ -2275,12 +2306,16 @@ sub _scoreGuidanceThroughOneShotAsync {
         return $cb->({valid=>0, signals=>[], diagnostic=>'immutable resource lease lifecycle is not yet supported'});
     }
     my $journal;
+    my $spawn_attempted = 0;
+    my $private_directory;
     my $payload = _guidanceHostPayload($config, $request, $policy, $provider);
     my $job = eval {
         my $cache_dir = Slim::Utils::Prefs::preferences('server')->get('cachedir');
         Plugins::BlissMixerLab::GuidanceOneShot->start(
             work_dir=>$cache_dir, program=>$mixerBinary, environment=>$environment,
             retain_files=>($lease_id ? 1 : 0),
+            on_directory_created=>sub { $private_directory = shift },
+            on_spawn_attempt=>sub { $spawn_attempted = 1 },
             ($lease_id ? (before_spawn=>sub {
                 my $created = shift;
                 my $root = File::Spec->catdir($created->{directory}, 'leases');
@@ -2295,7 +2330,17 @@ sub _scoreGuidanceThroughOneShotAsync {
             }) : ()),
             request=>$payload);
     };
-    return $cb->({valid=>0, signals=>[], diagnostic=>'could not start isolated guidance worker'}) unless $job;
+    unless ($job) {
+        my $cleanup = !$spawn_attempted && $private_directory ? sub {
+            $log->warn('Could not remove unstarted native guidance worker files')
+                unless Plugins::BlissMixerLab::GuidanceOneShot->cleanup_unstarted($private_directory, $journal);
+        } : undef;
+        my $result = $cb->({valid=>0, signals=>[], diagnostic=>'could not start isolated guidance worker',
+            (!$spawn_attempted ? (response_version=>'guidance_host_response_v1',
+                reader_lifecycle_v1=>'not_started') : ())}, $cleanup);
+        $cleanup->() if !$lease_id && $cleanup;
+        return $result;
+    }
     # Keep polling even if the caller's deadline expires: a late native
     # response may be the only proof that the leased reader has been reaped.
     my $poll;
@@ -2309,14 +2354,12 @@ sub _scoreGuidanceThroughOneShotAsync {
         my $response = $state && ref($state->{response}) eq 'HASH' ? $state->{response}
             : {valid=>0, signals=>[], diagnostic=>'isolated guidance worker failed'};
         _dispatchGuidanceDiagnostics($provider, $response);
-        $cb->($response);
-        # A retained response may be the only durable evidence of reader
-        # completion. Remove it only after the lease has actually settled.
-        if ($lease_id && !$resourceLeases->matches($lease_id, $resources, $config->{artifacts})) {
+        my $cleanup = $lease_id ? sub {
             my $root = File::Spec->catdir($job->{directory}, 'leases');
             my $removed = $journal && $journal->remove('lease') && rmdir($root) && $job->cleanup;
             $log->warn('Could not remove settled native guidance worker files') unless $removed;
-        }
+        } : undef;
+        $cb->($response, $cleanup);
     };
     Slim::Utils::Timers::setTimer(undef, Time::HiRes::time() + 0.01, $poll);
 }
@@ -2453,7 +2496,7 @@ sub _runGenericGuidance {
                                 $reader_started = 1;
                                 $request->{deadline_ms} = $native_budget if defined $native_budget;
                                 my $complete_with_lease = sub {
-                                    my $result = shift;
+                                    my ($result, $cleanup) = @_;
                                     my $stale = $freshness_lease && !eval { $freshness_lease->{is_current}->() };
                                     my $retry = !$fallback && $freshness_lease
                                         && $freshness_lease->{retry_without_optional_resource_v1}
@@ -2463,6 +2506,16 @@ sub _runGenericGuidance {
                                     if ($lease_id && ref($result) eq 'HASH'
                                             && ($result->{response_version} || '') eq 'guidance_host_response_v1') {
                                         $reader_settled = $resourceLeases->settle($lease_id, $result->{reader_lifecycle_v1});
+                                        if ($reader_settled) {
+                                            $cleanup->() if ref($cleanup) eq 'CODE';
+                                        } elsif ($resourceLeases->matches($lease_id,
+                                                ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : [],
+                                                $config->{artifacts})) {
+                                            _scheduleGuidanceLeaseRetry($lease_id,
+                                                ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : [],
+                                                $config->{artifacts}, $result->{reader_lifecycle_v1}, $cleanup,
+                                                $dstm_generation, 10);
+                                        }
                                     }
                                     $result = {%$result, valid=>0, diagnostic=>'guidance source changed during scoring'}
                                         if ref($result) eq 'HASH' && $stale;

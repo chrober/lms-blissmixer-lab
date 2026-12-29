@@ -3095,6 +3095,80 @@ ok(-e $legacy_matrix, 'a conflicting legacy file is left untouched');
     is($released || 0, 1, 'serialization failure releases a lease when no reader started');
     is_deeply($result, [], 'serialization failure leaves guidance neutral');
 }
+{
+    no warnings 'redefine';
+    my $cache = tempdir(CLEANUP=>1);
+    local $TestPrefs::values{server}{cachedir} = $cache;
+    local *Slim::Utils::Prefs::dir = sub { $cache };
+    local *Slim::Utils::Misc::findbin = sub { $Config::Config{perlpath} };
+    local *Plugins::BlissMixerLab::Survey::init = sub {};
+    Plugins::BlissMixerLab::Plugin::_initBinaries();
+    local *Plugins::BlissMixerLab::GuidanceOneShot::start = sub { die 'pre-launch failure' };
+    my $result;
+    Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughOneShotAsync(
+        {id=>'third-party-native',program=>'/trusted/provider',spi_version=>3,resources=>[],artifacts=>[]},
+        {job_id=>'job',request_id=>'request'}, {}, {}, {}, sub {$result=shift}, undef);
+    is($result->{reader_lifecycle_v1},'not_started',
+        'a proven pre-launch failure supplies no-reader proof for lease settlement');
+    ok(!$result->{valid},'pre-launch failure leaves guidance neutral');
+}
+{
+    no warnings 'redefine';
+    my $cache = tempdir(CLEANUP=>1);
+    local $TestPrefs::values{server}{cachedir} = $cache;
+    local *Slim::Utils::Prefs::dir = sub { $cache };
+    local *Slim::Utils::Misc::findbin = sub { $Config::Config{perlpath} };
+    local *Plugins::BlissMixerLab::Survey::init = sub {};
+    Plugins::BlissMixerLab::Plugin::_initBinaries();
+    my $boundary_called = 0;
+    local *Plugins::BlissMixerLab::GuidanceOneShot::start = sub {
+        my ($class,%args) = @_;
+        if (ref($args{on_spawn_attempt}) eq 'CODE') { $args{on_spawn_attempt}->(); $boundary_called++ }
+        die 'launcher lost its result';
+    };
+    my $result;
+    Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughOneShotAsync(
+        {id=>'third-party-native',program=>'/trusted/provider',spi_version=>3,resources=>[],artifacts=>[]},
+        {job_id=>'job',request_id=>'request'}, {}, {}, {}, sub {$result=shift}, undef);
+    is($boundary_called,1,'host is notified immediately before a launch attempt');
+    ok(!defined($result->{reader_lifecycle_v1}), 'ambiguous launch error never claims the reader did not start');
+}
+{
+    no warnings 'redefine';
+    my $cache = tempdir(CLEANUP=>1);
+    local $TestPrefs::values{server}{cachedir} = $cache;
+    local *Slim::Utils::Prefs::dir = sub { $cache };
+    local *Slim::Utils::Misc::findbin = sub { $Config::Config{perlpath} };
+    local *Plugins::BlissMixerLab::Survey::init = sub {};
+    Plugins::BlissMixerLab::Plugin::_initBinaries();
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {TEST_FAILURE_FIXTURE=>'1'} };
+    my $journal_attempted = 0;
+    local *Plugins::BlissGuidance::LeaseJournal::create = sub { $journal_attempted++; return 0 };
+    my ($released, $result) = (0, undef);
+    my $artifacts = [{kind=>'fixture',path=>'/private/artifact',sha256=>'a' x 64}];
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub {
+        $_[3]->({available=>1, artifacts=>$artifacts,
+            artifact_lease_v1=>{durable=>1,guard=>{},release=>sub {$released++}}});
+    };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        my $ctx = $_[2];
+        $ctx->{register_resource_lease_v1}->({%{$ctx->{provider_artifact_lease_v1}},resources=>[],artifacts=>$artifacts});
+        return {id=>'third-party-native',program=>'/trusted/provider',spi_version=>3,resources=>[],artifacts=>$artifacts};
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party',available=>1,descriptor=>{controls=>[]}},
+        resolved=>{valid=>1,enabled=>1,effective=>{}},policies=>[{channel=>'rating',policy=>'bounded_influence',weight=>0.5}],
+    }], [], \@lastfm_track_candidates, {}, sub {1}, sub {$result=shift});
+    is($journal_attempted,1,'journal failure occurs before native process launch');
+    is($released,1,'proven pre-launch failure releases the unused provider lease');
+    is_deeply($result,[],'journal failure keeps the selection neutral');
+    opendir(my $dh,$cache) or die $!;
+    my @left = grep { /^bliss-guidance-/ } readdir($dh);
+    closedir $dh;
+    is(scalar(@left),0,'private worker directory is removed after unused lease release');
+}
 
 SKIP: {
     my $root = tempdir(CLEANUP=>1);
@@ -3109,5 +3183,95 @@ SKIP: {
     local *Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover = sub { $seen++; return 1 };
     Plugins::BlissMixerLab::Plugin::_recoverGuidanceLeases(0,0);
     is($seen,1,'startup recovery follows the server-configured cache symlink');
+}
+{
+    no warnings 'redefine';
+    my $cache = tempdir(CLEANUP=>1);
+    local $TestPrefs::values{server}{cachedir} = $cache;
+    mkdir "$cache/bliss-guidance-old" or die $!;
+    mkdir "$cache/bliss-guidance-old/leases" or die $!;
+    my $capture = Plugins::BlissMixerLab::Plugin->can('_guidanceRecoveryCandidates');
+    my $captured = $capture ? $capture->() : [];
+    ok(ref($captured) eq 'ARRAY' && @$captured == 1, 'startup freezes the orphan recovery cohort');
+    mkdir "$cache/bliss-guidance-new" or die $!;
+    mkdir "$cache/bliss-guidance-new/leases" or die $!;
+    my (@seen,@timers);
+    local *Plugins::BlissGuidance::Discovery::discover = sub { return {providers=>[]} };
+    local *Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover = sub {push @seen, $_[0]; return 0};
+    local *Slim::Utils::Timers::setTimer = sub {push @timers, [@_]};
+    Plugins::BlissMixerLab::Plugin::_recoverGuidanceLeases(0,3600,$captured);
+    is(scalar(@seen),1,'later live jobs are excluded from restart recovery');
+    like($seen[0] || '',qr/bliss-guidance-old$/, 'only the originally orphaned job is retried');
+    ok(@timers && $timers[0][1] > Time::HiRes::time()+3500,
+        'unresolved proof is retried after the startup window with a bounded slow timer');
+    @timers=();
+    local *Plugins::BlissMixerLab::GuidanceLeaseRecovery::recover = sub {return 1};
+    Plugins::BlissMixerLab::Plugin::_recoverGuidanceLeases(0,3600,$captured);
+    is(scalar(@timers),0,'no recovery timer remains after all orphaned leases settle');
+}
+{
+    no warnings 'redefine';
+    my $cache = tempdir(CLEANUP=>1);
+    local $TestPrefs::values{server}{cachedir} = $cache;
+    local *Slim::Utils::Prefs::dir = sub { $cache };
+    local *Slim::Utils::Misc::findbin = sub { $Config::Config{perlpath} };
+    local *Plugins::BlissMixerLab::Survey::init = sub {};
+    Plugins::BlissMixerLab::Plugin::_initBinaries();
+    my @timers;
+    local *Slim::Utils::Timers::setTimer = sub { push @timers, [@_] };
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub { {TEST_FAILURE_FIXTURE=>'1'} };
+    local *Plugins::BlissGuidance::LeaseJournal::create = sub { return 0 };
+    my ($attempts,$result) = (0,undef);
+    my $artifacts = [{kind=>'fixture',path=>'/private/artifact',sha256=>'a' x 64}];
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub {
+        $_[3]->({available=>1, artifacts=>$artifacts,
+            artifact_lease_v1=>{durable=>1,guard=>{},release=>sub { $attempts++; die 'temporary release error' if $attempts == 1 }}});
+    };
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        my $ctx = $_[2];
+        $ctx->{register_resource_lease_v1}->({%{$ctx->{provider_artifact_lease_v1}},resources=>[],artifacts=>$artifacts});
+        return {id=>'third-party-native',program=>'/trusted/provider',spi_version=>3,resources=>[],artifacts=>$artifacts};
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party',available=>1,descriptor=>{controls=>[]}},
+        resolved=>{valid=>1,enabled=>1,effective=>{}},policies=>[{channel=>'rating',policy=>'bounded_influence',weight=>0.5}],
+    }], [], \@lastfm_track_candidates, {}, sub {1}, sub {$result=shift});
+    is($attempts,1,'failed provider release retains the proven-unstarted lease');
+    my @retry = grep { $_->[1] > Time::HiRes::time()+5 } @timers;
+    ok(@retry,'failed provider release is scheduled for retry');
+    if (@retry) { $retry[0][2]->($retry[0][0], @{$retry[0]}[3 .. $#{$retry[0]}]) }
+    is($attempts,2,'retry releases the previously unstarted lease');
+    opendir(my $dh,$cache) or die $!;
+    my @left = grep { /^bliss-guidance-/ } readdir($dh);
+    closedir $dh;
+    is(scalar(@left),0,'retry removes private files after release succeeds');
+}
+{
+    no warnings 'redefine';
+    my (@timers,$finish,$attempts,$cleanup,$result);
+    local *Slim::Utils::Timers::setTimer = sub {push @timers, [@_]};
+    local *Slim::Utils::Timers::killTimers = sub {};
+    local *Plugins::BlissGuidance::Discovery::process_environment = sub {{}};
+    local *Plugins::BlissGuidance::Discovery::acquire_artifacts = sub {$_[3]->({available=>1,artifacts=>[]})};
+    local *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughOneShotAsync = sub {$finish=$_[5]};
+    my $resource = {kind=>'features',path=>'/trusted/features',access=>'read_only',consistency=>{kind=>'snapshot',generation=>'digest'}};
+    local *Plugins::BlissGuidance::Discovery::native_spi_config = sub {
+        $_[2]{register_resource_lease_v1}->({durable=>1,guard=>{},resources=>[$resource],artifacts=>[],
+            release=>sub {$attempts++; die 'temporary release error' if $attempts==1}});
+        return {id=>'third-party-native',program=>'/trusted/provider',spi_version=>3,resources=>[],artifacts=>[],resources_v3=>[$resource]};
+    };
+    Plugins::BlissMixerLab::Plugin::_runGenericGuidance(12001, [{
+        provider=>{provider_id=>'third-party',available=>1,descriptor=>{controls=>[]}},
+        resolved=>{valid=>1,enabled=>1,effective=>{}},policies=>[{channel=>'rating',policy=>'bounded_influence',weight=>0.5}],
+    }], [], \@lastfm_track_candidates, {}, sub {1}, sub {$result=shift});
+    $finish->({response_version=>'guidance_host_response_v1',reader_lifecycle_v1=>'reaped',valid=>1,v3_signals=>[]},sub {$cleanup++});
+    is($attempts,1,'confirmed reader completion attempts release');
+    is($cleanup||0,0,'reader proof remains available while release fails');
+    my @retry=grep {$_->[1] > Time::HiRes::time()+5} @timers;
+    ok(@retry,'confirmed reader release failure schedules retry');
+    if (@retry) {$retry[0][2]->($retry[0][0], @{$retry[0]}[3..$#{$retry[0]}])}
+    is($attempts,2,'confirmed reader release is retried');
+    is($cleanup||0,1,'reader proof is cleaned up only after successful release');
 }
 done_testing();

@@ -4,6 +4,7 @@ use warnings;
 use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
 use File::Spec;
 use File::Temp ();
+use File::Basename qw(basename);
 use Digest::SHA qw(sha256_hex);
 use IO::Handle ();
 use JSON::PP ();
@@ -37,6 +38,9 @@ sub start {
     my $bytes = JSON::PP->new->utf8->canonical->encode(_json_pp_compatible($args{request}));
     die 'Guidance request exceeds size limit' if length($bytes) > $MAX_REQUEST;
     my $directory = File::Temp::tempdir('bliss-guidance-XXXXXXXX', DIR=>$args{work_dir});
+    die 'Guidance directory callback is invalid' if exists($args{on_directory_created})
+        && ref($args{on_directory_created}) ne 'CODE';
+    $args{on_directory_created}->($directory) if $args{on_directory_created};
     my $request = File::Spec->catfile($directory, 'request.json');
     my $stdout = File::Spec->catfile($directory, 'response.json');
     my $stderr = File::Spec->catfile($directory, 'error.log');
@@ -61,9 +65,12 @@ sub start {
         return Plugins::BlissLibrary::Worker->start(@_);
     };
     die 'Guidance worker launcher is invalid' unless ref($spawn) eq 'CODE';
+    die 'Guidance launch callback is invalid' if exists($args{on_spawn_attempt})
+        && ref($args{on_spawn_attempt}) ne 'CODE';
     my $worker;
     {
         local %ENV = (%ENV, %$environment);
+        $args{on_spawn_attempt}->() if $args{on_spawn_attempt};
         $worker = $spawn->(command=>[$args{program}, '--guidance-request', $request],
             stdout_path=>$stdout, stderr_path=>$stderr,
             lock_stdout=>($args{retain_files} && $^O ne 'MSWin32' ? 1 : 0));
@@ -71,6 +78,29 @@ sub start {
     die 'Guidance worker did not start' unless ref($worker);
     return bless {worker=>$worker, directory=>$directory, request=>$request, stdout=>$stdout, stderr=>$stderr,
         retain_files=>$args{retain_files} ? 1 : 0}, $class;
+}
+
+# Only the launching host may call this, and only before attempting a spawn.
+# Refuse unexpected files rather than recursively deleting an altered directory.
+sub cleanup_unstarted {
+    my ($class, $dir, $journal) = @_;
+    return 0 unless defined($dir) && !ref($dir) && -d $dir && !-l $dir
+        && basename($dir) =~ /\Abliss-guidance-[A-Za-z0-9_]+\z/;
+    my $root = File::Spec->catdir($dir, 'leases');
+    return 0 if -l $root;
+    if (-d $root) {
+        my $record = File::Spec->catfile($root, 'lease.json');
+        return 0 if (-e $record || -l $record) && (!$journal || !$journal->remove('lease'));
+        return 0 unless rmdir($root);
+    }
+    for my $name (qw(response.json error.log)) {
+        my $path = File::Spec->catfile($dir, $name);
+        return 0 if -e $path || -l $path;
+    }
+    my $request = File::Spec->catfile($dir, 'request.json');
+    return 0 if -l $request;
+    return 0 if -e $request && !unlink($request);
+    return rmdir($dir) ? 1 : 0;
 }
 
 sub poll {

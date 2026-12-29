@@ -5,6 +5,17 @@ use JSON::PP ();
 
 sub new { return bless {pending=>{}}, shift }
 
+# The caller must establish that it has not attempted to launch any reader.
+# Failed release callbacks remain pinned so cleanup can be retried safely.
+sub settle_all_unstarted {
+    my $self = shift;
+    my $ok = 1;
+    for my $id (sort keys %{$self->{pending}}) {
+        $ok = 0 unless $self->settle($id, 'not_started');
+    }
+    return $ok && !keys %{$self->{pending}} ? 1 : 0;
+}
+
 sub _valid_optimizer_binding {
     my $binding = shift;
     return ref($binding) eq 'HASH'

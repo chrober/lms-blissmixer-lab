@@ -79,6 +79,28 @@ my $unconfirmed = bless {retain_files=>1,directory=>$unconfirmed_dir,request=>$u
     terminal=>{response=>{reader_lifecycle_v1=>'unconfirmed'}}}, 'Plugins::BlissMixerLab::GuidanceOneShot';
 ok(!$unconfirmed->cleanup, 'unconfirmed reader cannot authorize cleanup');
 ok(-f $unconfirmed_file, 'unconfirmed request remains available for recovery');
+my ($spawn_attempts, $before_attempts, $failed_directory) = (0,0,undef);
+my $before_failed = eval { Plugins::BlissMixerLab::GuidanceOneShot->start(
+    work_dir=>$parent, program=>'trusted-mixer', request=>{job_id=>'failure'},
+    on_directory_created=>sub {$failed_directory=shift},
+    before_spawn=>sub { die 'journal creation failed' },
+    on_spawn_attempt=>sub {$before_attempts++},
+    spawn=>sub {$spawn_attempts++; die 'must not spawn'}); 1 };
+ok(!$before_failed, 'journal failure aborts one-shot preparation');
+is($before_attempts,0,'journal failure never crosses the spawn boundary');
+is($spawn_attempts,0,'journal failure never calls the process launcher');
+ok(defined($failed_directory) && -d $failed_directory,
+    'host can identify its private pre-launch directory after preparation failure');
+ok(Plugins::BlissMixerLab::GuidanceOneShot->cleanup_unstarted($failed_directory),
+    'private files from a proven unstarted worker can be cleaned');
+ok(!-e $failed_directory, 'unstarted worker directory is removed');
+my $ambiguous = eval { Plugins::BlissMixerLab::GuidanceOneShot->start(
+    work_dir=>$parent, program=>'trusted-mixer', request=>{job_id=>'ambiguous'},
+    on_spawn_attempt=>sub {$before_attempts++},
+    spawn=>sub {$spawn_attempts++; die 'launcher lost its result'}); 1 };
+ok(!$ambiguous, 'an ambiguous launcher error is reported');
+is($before_attempts,1,'the spawn boundary is recorded before invoking the launcher');
+is($spawn_attempts,1,'the ambiguous launcher was invoked');
 SKIP: {
     skip 'JSON::XS is not installed', 4 unless eval { require JSON::XS; 1 };
     my $boolean_request;
