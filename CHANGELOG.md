@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.0
+
+- Use SPIv3 guidance providers for DSTM candidate selection.
+- Preserve provider resource leases and recover interrupted sessions safely.
+
 ## 0.11.10
 
 - Retain WARN as the default plugin log level.
